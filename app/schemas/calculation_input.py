@@ -1,0 +1,506 @@
+"""
+Schémas Pydantic pour la validation des données d'entrée du calcul GES
+"""
+from pydantic import BaseModel, Field, model_validator
+from typing import List, Optional, Literal
+
+
+class SeedsInput(BaseModel):
+    """Données de semences pour une culture"""
+    
+    quantity: float = Field(
+        ...,
+        gt=0,
+        description="Quantité de semences appliquée"
+    )
+    unit: Literal["kg_per_ha", "seeds_per_1000_per_ha"] = Field(
+        ...,
+        description="Unité de la quantité : 'kg_per_ha' (masse en kg/ha) ou 'seeds_per_1000_per_ha' (nombre de graines pour 1000 par hectare)"
+    )
+    thousand_grain_weight_g: Optional[float] = Field(
+        None,
+        gt=0,
+        description="Poids de 1000 graines en grammes (requis si unit='seeds_per_1000_per_ha')"
+    )
+    
+    @model_validator(mode="after")
+    def validate_seeds(self):
+        if self.unit == "seeds_per_1000_per_ha" and self.thousand_grain_weight_g is None:
+            raise ValueError("thousand_grain_weight_g est requis si unit='seeds_per_1000_per_ha'")
+        return self
+    
+    def get_quantity_kg_per_ha(self) -> float:
+        """
+        Convertit la quantité en kg/ha
+        
+        Returns:
+            Quantité en kg/ha
+        """
+        if self.unit == "kg_per_ha":
+            return self.quantity
+        elif self.unit == "seeds_per_1000_per_ha":
+            if self.thousand_grain_weight_g is None:
+                raise ValueError("thousand_grain_weight_g requis pour conversion")
+            # Conversion : (1000 seeds/ha) × (TGW g/1000seeds) / 1000 = kg/ha
+            return (self.quantity * self.thousand_grain_weight_g) / 1000.0
+        else:
+            raise ValueError(f"Unité non reconnue: {self.unit}")
+
+
+class FertilizerInput(BaseModel):
+    """Données d'un fertilisant (valeurs uniquement pour le calcul)"""
+    fertilizer_type_code: str = Field(
+        ...,
+        description="Code du type de fertilisant (ex: 'ammonium_nitrate', 'triple_superphosphate', 'muriate_of_potash')"
+    )
+    amount_kgN_per_ha: float = Field(
+        ..., 
+        gt=0, 
+        description="Quantité appliquée par hectare (kg N/ha pour azotés, kg P₂O₅/ha pour phosphorés, kg K₂O/ha pour potassiques, etc.)"
+    )
+    # Les facteurs d'émission sont chargés depuis la base de constantes selon fertilizer_type_code
+
+
+class PhytosanitaryProductInput(BaseModel):
+    """Données d'un produit phytosanitaire (valeurs uniquement pour le calcul)"""
+    amount_kg_per_ha: float = Field(..., gt=0, description="Quantité appliquée (kg/ha)")
+    emission_factor_value: float = Field(..., ge=0, description="Valeur du facteur d'émission du produit")
+    emission_factor_unit: str = Field(..., description="Unité du facteur, ex: 'gCO2eq/kg', 'kgCO2eq/kg'")
+
+
+class CropAttributes(BaseModel):
+    """Attributs spécifiques aux cultures (crop attributes)"""
+    
+    # Type de culture
+    crop_type: str = Field(..., description="Type de culture (ex: 'maize', 'wheat', 'sunflower')")
+    
+    # Rendement
+    crop_yield_tdm_per_ha: float = Field(..., gt=0, description="Rendement (tMS/ha, tDM/ha)")
+    
+    # Semences
+    seeds: Optional[SeedsInput] = Field(
+        None,
+        description="Données de semences (quantité et unité). Si non renseigné, utilise les valeurs par défaut selon le type de culture."
+    )
+    
+    # Fertilisation - séparée par type
+    chemical_n_fertilizers: Optional[List[FertilizerInput]] = Field(
+        None,
+        description="Liste des fertilisants azotés chimiques appliqués"
+    )
+    organic_n_fertilizers: Optional[List[FertilizerInput]] = Field(
+        None,
+        description="Liste des fertilisants azotés organiques appliqués"
+    )
+    other_fertilizers: Optional[List[FertilizerInput]] = Field(
+        None,
+        description="Liste des autres fertilisants appliqués (P, K, NPK, etc.)"
+    )
+    
+    # Produits phytosanitaires
+    plant_protection_products: Optional[List[PhytosanitaryProductInput]] = Field(
+        None,
+        description="Liste des produits phytosanitaires appliqués"
+    )
+    
+    # Consommation énergétique (ITK)
+    diesel_use_l_per_ha: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Consommation de diesel agricole (l/ha)"
+    )
+    electricity_use_kwh_per_ha: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Consommation d'électricité agricole (kWh/ha)"
+    )
+    
+    # Stockage de carbone dans les sols (Esca)
+    soil_carbon_delta_kgco2eq_per_tfm: Optional[float] = Field(
+        None,
+        description="Variation de stock de C dans le sol (kgCO2eq/tFM, valeur négative = stockage)"
+    )
+    
+    # Déstockage de carbone dû à un retournement de prairies permanentes
+    converted_grassland_area_ha: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Surface de prairies permanentes retournées (ha)"
+    )
+
+
+class BiogasProcessingData(BaseModel):
+    """Données de traitement du biogaz (fuites)"""
+    biogas_leaks_method: str = Field(
+        ...,
+        description="Méthode de calcul des fuites : 'measured' (valeur réelle) ou 'default' (scénario)"
+    )
+    biogas_leaks_percent: Optional[float] = Field(
+        None,
+        ge=0,
+        le=100,
+        description="Pourcentage de fuites de biogaz mesuré (%) - requis si method='measured'"
+    )
+    biogas_leaks_scenario_code: Optional[str] = Field(
+        None,
+        description="Code du scénario de fuites - requis si method='default'. "
+                    "Options: 'best_practice_ademe_fr', 'best_practice_jrc', 'standard_iscc'"
+    )
+
+    @model_validator(mode="after")
+    def validate_biogas_leaks(self):
+        if self.biogas_leaks_method == "measured" and self.biogas_leaks_percent is None:
+            raise ValueError("biogas_leaks_percent est requis si biogas_leaks_method='measured'")
+        if self.biogas_leaks_method == "default" and self.biogas_leaks_scenario_code is None:
+            raise ValueError("biogas_leaks_scenario_code est requis si biogas_leaks_method='default'")
+        return self
+
+
+class DigestateStorageData(BaseModel):
+    """Données de stockage du digestat"""
+    
+    hydraulic_retention_time_days: Optional[float] = Field(
+        None, ge=0, description="Temps de séjour hydraulique (jours)"
+    )
+    post_digester_present: Optional[bool] = Field(
+        None, description="Présence d'un post-digesteur (True/False)"
+    )
+    
+    ch4_emission_method: str = Field(
+        ...,
+        description="Méthode de calcul des émissions CH4 digestat : 'measured' ou 'default'"
+    )
+    
+    digestate_quantity_method: str = Field(
+        ..., description="Méthode de détermination de la quantité : 'provided' ou 'estimated'"
+    )
+    raw_digestate_production_tons: Optional[float] = Field(
+        None,
+        gt=0,
+        description="Production de digestat brut sur la période de référence (t) - requise si digestate_quantity_method='provided'"
+    )
+    digestate_separated: bool = Field(
+        ..., description="Digestat séparé en phases liquide/solide (True/False)"
+    )
+    
+    liquid_storage_type_code: str = Field(
+        ...,
+        description="Type de stockage digestat liquide (ex: 'covered_tent_no_crust', 'open_standard', 'covered_crust')"
+    )
+    liquid_storage_below_20c: Optional[bool] = Field(
+        None,
+        description="Stockage liquide à température < 20°C sur toute la période"
+    )
+    liquid_remaining_methane_potential_nm3_per_ton: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Méthane résiduel dans le digestat liquide (Nm³/tFM) - requis si ch4_emission_method='measured'"
+    )
+    
+    solid_storage_type_code: Optional[str] = Field(
+        None,
+        description="Type de stockage digestat solide (ex: 'open_standard', 'covered')"
+    )
+    solid_storage_below_20c: Optional[bool] = Field(
+        None,
+        description="Stockage solide à température < 20°C sur toute la période"
+    )
+    solid_remaining_methane_potential_nm3_per_ton: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Méthane résiduel dans le digestat solide (Nm³/tFM) - requis si ch4_emission_method='measured' et digestate_separated=True"
+    )
+
+
+class BiogasUpgradingData(BaseModel):
+    """Données d'épuration du biogaz"""
+    upgrading_technology_code: str = Field(
+        ...,
+        description="Technologie d'épuration (ex: 'membrane_separation', 'pressure_swing_adsorption', 'water_scrubbing')"
+    )
+    off_gas_abatement: bool = Field(
+        ...,
+        description="Abattement des offgas (oxydation, chaudière gaz pauvre, autre) (True/False)"
+    )
+    ch4_slip_method: Optional[str] = Field(
+        None,
+        description="Méthode de calcul du CH4 slip : 'measured' ou 'default' - requis si off_gas_abatement=False et co2_capture_enabled=False"
+    )
+    ch4_slip_measured_percent: Optional[float] = Field(
+        None,
+        ge=0,
+        le=100,
+        description="CH4 slip mesuré (%) - requis si ch4_slip_method='measured'"
+    )
+
+
+class CO2CaptureData(BaseModel):
+    """Données de capture de CO2"""
+    volume_method: str = Field(
+        ...,
+        description="Méthode pour le volume de CO2 : 'measured' ou 'calculated'"
+    )
+    volume_captured_tonnes_per_year: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Volume annuel de CO2 capturé (tCO₂/an) - requis si volume_method='measured'"
+    )
+    capture_rate_percent: Optional[float] = Field(
+        None,
+        ge=0,
+        le=100,
+        description="Taux de capture de CO2 (%) - requis si volume_method='calculated'"
+    )
+    replacement_rate_percent: float = Field(
+        ...,
+        ge=0,
+        le=100,
+        description="Part du CO2 capturé qui remplace du CO2 fossile (%)"
+    )
+    storage_rate_percent: float = Field(
+        ...,
+        ge=0,
+        le=100,
+        description="Part du CO2 capturé qui est stockée durablement (%)"
+    )
+
+
+class SiteData(BaseModel):
+    """Données du site de méthanisation"""
+    
+    # Période de référence
+    
+    production_period_hours: float = Field(
+        ...,
+        gt=0,
+        description="Période de production considérée (heures), ex: 8760 pour 1 an"
+    )
+    
+    # Production biométhane
+    biomethane_injected_volume_m3: float = Field(
+        ...,
+        gt=0,
+        description="Volume de biométhane injecté sur la période de référence (m³ CH₄)"
+    )
+    # biomethane_lower_heating_value_mj_per_m3 retiré - vient de la base de constantes
+    
+    # Consommations d'énergie du site
+    electricity_consumption_kwh: float = Field(
+        ...,
+        ge=0,
+        description="Consommation d'électricité du site sur la période de référence (kWh)"
+    )
+    natural_gas_consumption_mj: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Consommation de gaz naturel sur la période de référence (MJ)"
+    )
+    wood_chips_consumption_mj: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Consommation de bois plaquettes sur la période de référence (MJ)"
+    )
+    
+    # Autoconsommation biogaz
+    biogas_self_consumption_boiler_m3: float = Field(
+        ...,
+        ge=0,
+        description="Autoconsommation biogaz en chaudière sur la période de référence (m³ biogaz)"
+    )
+    biogas_self_consumption_chp_m3: float = Field(
+        ...,
+        ge=0,
+        description="Autoconsommation biogaz en cogénération sur la période de référence (m³ biogaz)"
+    )
+    biogas_flared_volume_m3: float = Field(
+        ...,
+        ge=0,
+        description="Volume de biogaz torché sur la période de référence (m³)"
+    )
+    
+    biogas_processing: BiogasProcessingData
+    digestate_storage: DigestateStorageData
+    biogas_upgrading: BiogasUpgradingData
+    
+    co2_capture_enabled: bool = Field(
+        False,
+        description="Présence d'un bloc de capture de CO2 (True/False)"
+    )
+    co2_capture_data: Optional[CO2CaptureData] = Field(
+        None,
+        description="Données de capture de CO2 - requis si co2_capture_enabled=True"
+    )
+
+    @model_validator(mode="after")
+    def validate_co2_capture(self):
+        if self.co2_capture_enabled and self.co2_capture_data is None:
+            raise ValueError("co2_capture_data est requis si co2_capture_enabled=True")
+        if not self.co2_capture_enabled and self.co2_capture_data is not None:
+            raise ValueError("co2_capture_data ne doit pas être fourni si co2_capture_enabled=False")
+        # Valider aussi que ch4_slip est correctement configuré
+        if not self.biogas_upgrading.off_gas_abatement and not self.co2_capture_enabled:
+            if self.biogas_upgrading.ch4_slip_method is None:
+                raise ValueError("ch4_slip_method est requis si off_gas_abatement=False et co2_capture_enabled=False")
+            if self.biogas_upgrading.ch4_slip_method == "measured" and self.biogas_upgrading.ch4_slip_measured_percent is None:
+                raise ValueError("ch4_slip_measured_percent est requis si ch4_slip_method='measured' et off_gas_abatement=False et co2_capture_enabled=False")
+        return self
+
+
+class FeedstockData(BaseModel):
+    """Données d'une matière première (feedstock)"""
+    
+    feedstock_name: Optional[str] = Field(
+        None,
+        description="Nom de la matière première (libellé libre) - facultatif"
+    )
+    category_code: str = Field(
+        ...,
+        description="Code de catégorie de l'intrant (référence base utilisateur, ex: URWP014, URWO009)"
+    )
+    
+    is_crop: bool = Field(
+        ...,
+        description="True si l'intrant est une culture (principale ou CIVE), False sinon"
+    )
+    is_manure: bool = Field(
+        ...,
+        description="True si l'intrant est un effluent d'élevage (manure), False sinon"
+    )
+    
+    quantity_tons: float = Field(
+        ...,
+        gt=0,
+        description="Masse annuelle d'intrant frais (tFM/an)"
+    )
+    transport_distance_km: float = Field(
+        ...,
+        ge=0,
+        description="Distance moyenne de transport de la matière (km)"
+    )
+    
+    dry_matter_fraction: float = Field(
+        ...,
+        ge=0,
+        le=1,
+        description="Fraction massique de matière sèche (0–1)"
+    )
+    organic_matter_fraction: float = Field(
+        ...,
+        ge=0,
+        le=1,
+        description="Fraction massique de matière organique (0–1)"
+    )
+    
+    methane_potential_m3_per_tom: float = Field(
+        ...,
+        gt=0,
+        description="Potentiel méthane (m³ CH₄/tOM)"
+    )
+    biogas_methane_content_percent: float = Field(
+        ...,
+        gt=0,
+        le=100,
+        description="Teneur en CH₄ dans le biogaz (%)"
+    )
+    nitrogen_content_kgN_per_tfm: float = Field(
+        ...,
+        ge=0,
+        description="Teneur en azote (kg N/tFM)"
+    )
+    
+    upstream_emission_intensity_kgco2eq_per_tfm: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Émissions amont de production de la matière (kgCO₂eq/tFM), pour les non-cultures"
+    )
+    
+    crop_attributes: Optional[CropAttributes] = Field(
+        None,
+        description="Attributs spécifiques aux cultures (ITK, fertilisation, stockage carbone, etc.)"
+    )
+
+    @model_validator(mode="after")
+    def validate_feedstock(self):
+        # Cohérence is_crop / crop_attributes
+        if self.is_crop and self.crop_attributes is None:
+            raise ValueError("crop_attributes est requis lorsque is_crop=True (intrant de type culture)")
+        if not self.is_crop and self.crop_attributes is not None:
+            raise ValueError("crop_attributes ne doit pas être renseigné lorsque is_crop=False (intrant non culture)")
+        return self
+
+
+class EmissionFactorCultivationInput(BaseModel):
+    """Facteur d'émission pour la culture (Eec)"""
+    category_code: str = Field(..., description="Code de catégorie de l'intrant (ex: URWP014)")
+    seeding_category: Optional[str] = Field(None, description="Catégorie de semis (ex: 'cive')")
+    value: float = Field(..., gt=0, description="Valeur du facteur d'émission")
+    unit: str = Field(..., description="Unité du facteur, ex: 'kgCO2eq/tFM'")
+
+
+class EmissionFactorEnergyInput(BaseModel):
+    """Facteur d'émission énergétique"""
+    country_code: str = Field(..., min_length=2, max_length=2, description="Code pays ISO 3166-1 alpha-2")
+    method_code: str = Field(..., description="Code de méthode ('RED' ou 'ISO')")
+    value: float = Field(..., gt=0, description="Valeur du facteur d'émission")
+    unit: str = Field(..., description="Unité, ex: 'gCO2eq/kWh', 'gCO2eq/MJ'")
+
+
+class EmissionFactorTransportInput(BaseModel):
+    """Facteur d'émission pour le transport (Etd)"""
+    transport_type_code: str = Field(..., description="Type de transport (ex: 'truck')")
+    value: float = Field(..., gt=0, description="Valeur du facteur d'émission")
+    unit: str = Field(..., description="Unité, ex: 'kgCO2eq/t.km'")
+
+
+class EmissionFactorSiteInput(BaseModel):
+    """Facteur d'émission spécifique au site (Ep)"""
+    factor_type_code: str = Field(..., description="Type de facteur (ex: 'digestate_storage', 'biogas_processing')")
+    value: float = Field(..., gt=0, description="Valeur du facteur d'émission")
+    unit: str = Field(..., description="Unité, ex: 'kgCH4/tN', 'gCO2eq/kWh'")
+
+
+class EmissionFactorsInput(BaseModel):
+    """Tous les facteurs d'émission nécessaires au calcul"""
+    cultivation: List[EmissionFactorCultivationInput]
+    energy: List[EmissionFactorEnergyInput]
+    transport: List[EmissionFactorTransportInput]
+    site: List[EmissionFactorSiteInput]
+
+
+class CalculationMethodologyReference(BaseModel):
+    """Référence à la méthodologie de calcul"""
+    gwp_method: str = Field(
+        ...,
+        description="Méthode GWP : 'AR4_100', 'AR5_100', 'AR6_100'"
+    )
+    emission_factors_version: str = Field(
+        default="neometh_1.8",
+        description="Version des facteurs d'émission : 'neometh_1.8', 'RED_II_2021', 'ISCC_2024', etc."
+    )
+    regulatory_framework: str = Field(
+        default="RED_III",
+        description="Cadre réglementaire : 'RED_III', 'RED_II', 'ISCC', 'custom'"
+    )
+    country_code: Optional[str] = Field(
+        None,
+        min_length=2,
+        max_length=2,
+        description="Code pays ISO 3166-1 alpha-2 pour facteurs énergétiques"
+    )
+
+
+class CalculationInputSchema(BaseModel):
+    """Formulaire complet d'entrée pour le calcul GES"""
+    
+    # Référence méthodologique (pour charger facteurs et constantes)
+    methodology: CalculationMethodologyReference = Field(
+        ...,
+        description="Référence méthodologique (obligatoire)"
+    )
+    
+    # Données d'activité
+    site_data: SiteData
+    feedstock_data: List[FeedstockData]
+    
+    # Note: Les facteurs d'émission sont maintenant chargés automatiquement
+    # par l'API selon la méthodologie spécifiée

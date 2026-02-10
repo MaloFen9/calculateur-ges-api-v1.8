@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Environnements virtuels
+.venv/
+venv/
+
+# Caches/outils
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Config locales / secrets
+.env
+.env.*
