@@ -25,6 +25,7 @@ python-dotenv>=1.0.0
 pytest>=7.4.0
 pytest-asyncio>=0.21.0
 httpx>=0.25.0  # Pour tests API
+matplotlib>=3.7.0  # Pour analyse de sensibilité (graphiques)
 
 # Documentation
 # La documentation OpenAPI est automatiquement générée par FastAPI
