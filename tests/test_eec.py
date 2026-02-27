@@ -10,6 +10,7 @@ from app.schemas.calculation_input import (
     FertilizerInput,
     SeedsInput,
     PhytosanitaryProductInput,
+    EnergyConsumptionInput,
 )
 from app.utils.calculation_constants import DEFAULT_CONSTANTS
 
@@ -40,8 +41,7 @@ class TestEecCalculator:
                 organic_n_fertilizers=[],
                 other_fertilizers=[],
                 plant_protection_products=[],
-                diesel_use_l_per_ha=0.0,
-                electricity_use_kwh_per_ha=0.0
+                energy_consumptions=[]
             )
         )
         
@@ -89,8 +89,7 @@ class TestEecCalculator:
                 organic_n_fertilizers=[],
                 other_fertilizers=[],
                 plant_protection_products=[],
-                diesel_use_l_per_ha=0.0,
-                electricity_use_kwh_per_ha=0.0
+                energy_consumptions=[]
             )
         )
         
@@ -156,8 +155,20 @@ class TestEecCalculator:
                     )
                 ],
                 plant_protection_products=[],
-                diesel_use_l_per_ha=120.0,
-                electricity_use_kwh_per_ha=50.0
+                energy_consumptions=[
+                    EnergyConsumptionInput(
+                        energy_type_code="diesel",
+                        amount_per_ha=120.0,
+                        emission_factor_value=3.14,
+                        emission_factor_unit="kgCO2eq/L",
+                    ),
+                    EnergyConsumptionInput(
+                        energy_type_code="electricity",
+                        amount_per_ha=50.0,
+                        emission_factor_value=0.074,
+                        emission_factor_unit="kgCO2eq/kWh",
+                    ),
+                ]
             )
         )
         
@@ -206,8 +217,7 @@ class TestEecCalculator:
                         emission_factor_unit="kgCO2eq/kg"
                     )
                 ],
-                diesel_use_l_per_ha=0.0,
-                electricity_use_kwh_per_ha=0.0
+                energy_consumptions=[]
             )
         )
         
@@ -275,8 +285,7 @@ class TestEecCalculator:
                 ],
                 other_fertilizers=[],
                 plant_protection_products=[],
-                diesel_use_l_per_ha=0.0,
-                electricity_use_kwh_per_ha=0.0
+                energy_consumptions=[]
             )
         )
         
@@ -320,17 +329,15 @@ class TestEecCalculator:
         assert result["total_kgco2eq"] > 0
         
         # Vérifier que chaque intrant a ses propres émissions
-        crop_emissions = next(
-            f["total_kgco2eq"] 
-            for f in result["by_feedstock"] 
-            if f["feedstock_name"] == "Maïs ensilage"
+        crop_detail = next(
+            f for f in result["by_feedstock"]
+            if f["category_code"] == crop_feedstock.category_code
         )
-        manure_emissions = next(
-            f["total_kgco2eq"] 
-            for f in result["by_feedstock"] 
-            if f["feedstock_name"] == "Fumier de bovin"
+        manure_detail = next(
+            f for f in result["by_feedstock"]
+            if f["category_code"] == manure_feedstock.category_code
         )
-        
+
         # Culture devrait avoir plus d'émissions que manure (fertilisants, etc.)
-        assert crop_emissions > manure_emissions
+        assert crop_detail["eec_kgco2eq"] > manure_detail["eec_kgco2eq"]
 

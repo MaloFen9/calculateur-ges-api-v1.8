@@ -23,6 +23,11 @@ from app.services.emission_factor_service import EmissionFactorService
 from app.utils.calculation_constants import DEFAULT_CONSTANTS
 
 
+def _resolve_constants(constants=None):
+    """Return the provided constants or fall back to DEFAULT_CONSTANTS."""
+    return constants if constants is not None else DEFAULT_CONSTANTS
+
+
 class _EnrichedCalculationInput:
     """
     Wrapper pour CalculationInputSchema avec emission_factors ajouté
@@ -75,6 +80,9 @@ class GHGECalculator:
         Returns:
             CalculationOutputSchema avec tous les résultats
         """
+        # Resolve injected constants (or fall back to DEFAULT_CONSTANTS)
+        c = _resolve_constants(getattr(input_data, 'constants', None))
+
         # Charger les facteurs d'émission depuis la base de données selon la méthodologie
         methodology = input_data.methodology
         if methodology is None:
@@ -93,17 +101,17 @@ class GHGECalculator:
         input_data_with_factors = _EnrichedCalculationInput(input_data, emission_factors)
         
         # Calculer chaque phase (résultats en kgCO₂eq brut)
-        eec_result = self.eec_calculator.calculate(input_data_with_factors)
-        etd_result = self.etd_calculator.calculate(input_data_with_factors)
-        ep_result = self.ep_calculator.calculate(input_data_with_factors)
-        el_result = self.el_calculator.calculate(input_data_with_factors)
-        esca_result = self.esca_calculator.calculate(input_data_with_factors)
-        
+        eec_result = self.eec_calculator.calculate(input_data_with_factors, constants=c)
+        etd_result = self.etd_calculator.calculate(input_data_with_factors, constants=c)
+        ep_result = self.ep_calculator.calculate(input_data_with_factors, constants=c)
+        el_result = self.el_calculator.calculate(input_data_with_factors, constants=c)
+        esca_result = self.esca_calculator.calculate(input_data_with_factors, constants=c)
+
         # Calculer les nouvelles phases
         etd_downstream_result = self.etd_downstream_calculator.calculate(input_data_with_factors)
         eu_result = self.eu_calculator.calculate(input_data_with_factors)
-        eccr_result = self.eccr_eccs_calculator.calculate_eccr(input_data_with_factors)
-        eccs_result = self.eccr_eccs_calculator.calculate_eccs(input_data_with_factors)
+        eccr_result = self.eccr_eccs_calculator.calculate_eccr(input_data_with_factors, constants=c)
+        eccs_result = self.eccr_eccs_calculator.calculate_eccs(input_data_with_factors, constants=c)
         
         # Normaliser en gCO₂eq/MJ à la fin
         from app.engine.formulas import convert_to_gco2eq_per_mj
@@ -122,15 +130,14 @@ class GHGECalculator:
             else:
                 # Calculer l'énergie si pas dans les détails
                 from app.engine.formulas import calculate_aggregated_bmp_nm3ch4_per_tfm
-                from app.utils.calculation_constants import DEFAULT_CONSTANTS
-                
+
                 bmp_aggregated = calculate_aggregated_bmp_nm3ch4_per_tfm(
                     bmp_m3ch4_per_tom=feedstock.methane_potential_m3_per_tom,
                     organic_matter_rate=feedstock.organic_matter_fraction,
                     dry_matter_rate=feedstock.dry_matter_fraction
                 )
                 ch4_production_nm3 = feedstock.quantity_tons * bmp_aggregated
-                lhv_mj_per_m3 = DEFAULT_CONSTANTS.physical.biomethane_lower_heating_value_mj_per_m3
+                lhv_mj_per_m3 = c.physical.biomethane_lower_heating_value_mj_per_m3
                 energy_mj = ch4_production_nm3 * lhv_mj_per_m3
             
             feedstock_energies.append(energy_mj)
@@ -180,7 +187,8 @@ class GHGECalculator:
         # Ep reste normalisé par le biométhane total injecté
         ep_gco2eq_per_mj = convert_to_gco2eq_per_mj(
             ep_result["total_kgco2eq"],
-            input_data.site_data.biomethane_injected_volume_m3
+            input_data.site_data.biomethane_injected_volume_m3,
+            constants=c
         )
         
         # Calculer les coefficients des nouvelles phases (déjà normalisés en gCO₂eq/MJ)
@@ -210,6 +218,7 @@ class GHGECalculator:
             input_data.site_data.biogas_self_consumption_boiler_m3,
             input_data.site_data.biogas_self_consumption_chp_m3,
             input_data.site_data.biogas_flared_volume_m3,
+            constants=c,
         )
         
         # Construire les coefficients réglementaires RED
@@ -300,8 +309,8 @@ class GHGECalculator:
         capacity_indicators = CapacityIndicators(**capacity_indicators_data)
         
         # GHG Reduction (heating)
-        # E_fossil = 80.0 gCO₂eq/MJ (valeur de référence pour le gaz naturel)
-        e_fossil = 80.0
+        # E_fossil = fossil fuel comparator from RED II (configurable via DB)
+        e_fossil = c.calculation_coefficients.fossil_fuel_reference_gco2eq_per_mj
         ghg_reduction_heating_percent = (
             (1 - total_gco2eq_per_mj / e_fossil) * 100
             if e_fossil > 0 else 0.0
@@ -309,8 +318,7 @@ class GHGECalculator:
         
         # Calculer les émissions totales en kgCO₂eq
         # Total énergie = biométhane injecté × LHV
-        from app.utils.calculation_constants import DEFAULT_CONSTANTS
-        lhv_mj_per_m3 = DEFAULT_CONSTANTS.physical.biomethane_lower_heating_value_mj_per_m3
+        lhv_mj_per_m3 = c.physical.biomethane_lower_heating_value_mj_per_m3
         total_energy_mj = input_data.site_data.biomethane_injected_volume_m3 * lhv_mj_per_m3
         total_emissions_kgco2eq = (total_gco2eq_per_mj / 1000.0) * total_energy_mj
         

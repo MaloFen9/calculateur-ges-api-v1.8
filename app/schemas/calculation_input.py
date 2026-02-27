@@ -4,6 +4,8 @@ Schémas Pydantic pour la validation des données d'entrée du calcul GES
 from pydantic import BaseModel, Field, model_validator
 from typing import List, Optional, Literal
 
+from app.utils.calculation_constants import CalculationConstants
+
 
 class SeedsInput(BaseModel):
     """Données de semences pour une culture"""
@@ -68,6 +70,28 @@ class PhytosanitaryProductInput(BaseModel):
     emission_factor_unit: str = Field(..., description="Unité du facteur, ex: 'gCO2eq/kg', 'kgCO2eq/kg'")
 
 
+class EnergyConsumptionInput(BaseModel):
+    """Energy consumption item for crop ITK (generic replacement for fixed diesel/electricity fields)."""
+    energy_type_code: str = Field(
+        ...,
+        description="Energy type code (e.g. 'diesel', 'electricity', 'biofuel', 'lpg', 'natural_gas')"
+    )
+    amount_per_ha: float = Field(
+        ...,
+        ge=0,
+        description="Amount consumed per hectare in the native unit of the energy type"
+    )
+    emission_factor_value: float = Field(
+        ...,
+        ge=0,
+        description="Emission factor value (kgCO2eq per native unit)"
+    )
+    emission_factor_unit: str = Field(
+        ...,
+        description="Emission factor unit, e.g. 'kgCO2eq/L', 'kgCO2eq/kWh', 'kgCO2eq/MJ'"
+    )
+
+
 class CropAttributes(BaseModel):
     """Attributs spécifiques aux cultures (crop attributes)"""
     
@@ -103,24 +127,18 @@ class CropAttributes(BaseModel):
         description="Liste des produits phytosanitaires appliqués"
     )
     
-    # Consommation énergétique (ITK)
-    diesel_use_l_per_ha: Optional[float] = Field(
+    # Energy consumptions (generic list replacing legacy diesel/electricity fields)
+    energy_consumptions: Optional[List[EnergyConsumptionInput]] = Field(
         None,
-        ge=0,
-        description="Consommation de diesel agricole (l/ha)"
+        description="List of energy consumption items with their emission factors."
     )
-    electricity_use_kwh_per_ha: Optional[float] = Field(
-        None,
-        ge=0,
-        description="Consommation d'électricité agricole (kWh/ha)"
-    )
-    
+
     # Stockage de carbone dans les sols (Esca)
     soil_carbon_delta_kgco2eq_per_tfm: Optional[float] = Field(
         None,
         description="Variation de stock de C dans le sol (kgCO2eq/tFM, valeur négative = stockage)"
     )
-    
+
     # Déstockage de carbone dû à un retournement de prairies permanentes
     converted_grassland_area_ha: Optional[float] = Field(
         None,
@@ -491,16 +509,31 @@ class CalculationMethodologyReference(BaseModel):
 
 class CalculationInputSchema(BaseModel):
     """Formulaire complet d'entrée pour le calcul GES"""
-    
+
     # Référence méthodologique (pour charger facteurs et constantes)
     methodology: CalculationMethodologyReference = Field(
         ...,
         description="Référence méthodologique (obligatoire)"
     )
-    
+
     # Données d'activité
     site_data: SiteData
     feedstock_data: List[FeedstockData]
-    
+
+    # Injected constants from the web app database (Level 0)
+    # When provided, all calculators use these instead of DEFAULT_CONSTANTS.
+    # When None, calculators fall back to DEFAULT_CONSTANTS for backward compatibility.
+    constants: Optional[CalculationConstants] = Field(
+        None,
+        description="Injected CalculationConstants from the database. "
+                    "When provided, overrides DEFAULT_CONSTANTS entirely."
+    )
+
+    model_config = {"arbitrary_types_allowed": True}
+
     # Note: Les facteurs d'émission sont maintenant chargés automatiquement
     # par l'API selon la méthodologie spécifiée
+
+
+# Resolve forward references for Pydantic validation
+CalculationInputSchema.model_rebuild()

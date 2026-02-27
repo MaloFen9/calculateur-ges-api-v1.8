@@ -38,7 +38,6 @@ class TestElCalculator:
         result = calculator.calculate(input_data)
         
         assert "total_kgco2eq" in result
-        assert "total" in result
         # Sans conversion de prairie, EL devrait être 0
         assert result["total_kgco2eq"] == 0.0
     

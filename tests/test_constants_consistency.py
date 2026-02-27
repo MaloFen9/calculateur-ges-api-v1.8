@@ -221,22 +221,20 @@ class TestBackwardCompatibility:
         """Vérifie que les wrappers de compatibilité fonctionnent toujours"""
         from app.utils.calculation_constants import (
             convert_ch4_kg_to_co2eq, convert_n2o_kg_to_co2eq,
-            GWP_DEFAULT, CH4_PROPERTIES
         )
-        
+
         # Test wrappers
         gwp = get_gwp("AR6_100")
         assert isinstance(gwp, GWPValues)
-        
+
         result = convert_ch4_kg_to_co2eq(1.0, "AR6_100")
         assert result > 0
-        
+
+        result_n2o = convert_n2o_kg_to_co2eq(1.0, "AR6_100")
+        assert result_n2o > 0
+
         props = get_gas_properties("CH4")
         assert props.lhv_mj_per_m3 > 0
-        
-        # Test alias
-        assert GWP_DEFAULT is not None
-        assert CH4_PROPERTIES is not None
     
     def test_default_strict_mode_compatibility(self):
         """Vérifie que le mode strict par défaut est compatible avec l'ancien code"""

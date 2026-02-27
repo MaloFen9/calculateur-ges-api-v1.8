@@ -12,10 +12,15 @@ from app.engine.formulas import (
 from app.utils.calculation_constants import DEFAULT_CONSTANTS
 
 
+def _resolve_constants(constants=None):
+    """Return the provided constants or fall back to DEFAULT_CONSTANTS."""
+    return constants if constants is not None else DEFAULT_CONSTANTS
+
+
 class EtdCalculator:
     """Calculateur pour la phase Etd (transport des matières premières)"""
-    
-    def calculate(self, input_data: CalculationInputSchema) -> Dict[str, float]:
+
+    def calculate(self, input_data: CalculationInputSchema, constants=None) -> Dict[str, float]:
         """
         Calcule les émissions Etd (transport des feedstocks) en kgCO₂eq (brut)
         et le coefficient Etd en gCO₂eq/MJ pour chaque feedstock
@@ -26,14 +31,15 @@ class EtdCalculator:
                 "by_feedstock": [...]  # Détails par feedstock avec etd_kgco2eq et etd_coefficient_gco2eq_per_mj
             }
         """
+        c = _resolve_constants(constants)
         total_etd_kgco2eq = 0.0
         feedstock_details = []
-        
+
         # Récupérer les facteurs de transport
-        transport_factors = self._get_transport_factors(input_data.emission_factors.transport)
-        
+        transport_factors = self._get_transport_factors(input_data.emission_factors.transport, c)
+
         # Récupérer le LHV depuis site_data (on assimile biométhane à CH₄)
-        lhv_mj_per_m3 = DEFAULT_CONSTANTS.physical.biomethane_lower_heating_value_mj_per_m3
+        lhv_mj_per_m3 = c.physical.biomethane_lower_heating_value_mj_per_m3
         
         # Calculer l'énergie totale réalisée (biométhane injecté × LHV)
         biomethane_injected_m3 = input_data.site_data.biomethane_injected_volume_m3
@@ -101,23 +107,25 @@ class EtdCalculator:
             "by_feedstock": feedstock_details,
         }
     
-    def _get_transport_factors(self, transport_factors: list) -> dict:
+    def _get_transport_factors(self, transport_factors: list, c=None) -> dict:
         """
         Extrait les facteurs de transport nécessaires depuis la liste de facteurs
-        
+
         Recherche dans emission_factors.transport avec les codes :
         - "truck_diesel_consumption_loaded" ou "truck_diesel_loaded" → consommation chargé
         - "truck_diesel_consumption_empty" ou "truck_diesel_empty" → consommation vide
         - "truck_payload" → payload
         - "diesel_emission_factor" → facteur d'émission diesel
-        
-        Si non trouvés, utilise les valeurs par défaut depuis DEFAULT_CONSTANTS
+
+        Si non trouvés, utilise les valeurs par défaut depuis les constantes injectées
         """
+        if c is None:
+            c = _resolve_constants()
         factors = {
-            "diesel_consumption_loaded_l_per_km": DEFAULT_CONSTANTS.calculation_coefficients.transport_diesel_consumption_loaded_l_per_km,
-            "diesel_consumption_empty_l_per_km": DEFAULT_CONSTANTS.calculation_coefficients.transport_diesel_consumption_empty_l_per_km,
-            "truck_payload_tons": DEFAULT_CONSTANTS.calculation_coefficients.transport_truck_payload_tons,
-            "diesel_emission_factor_kgco2eq_per_l": DEFAULT_CONSTANTS.calculation_coefficients.transport_diesel_emission_factor_kgco2eq_per_l,
+            "diesel_consumption_loaded_l_per_km": c.calculation_coefficients.transport_diesel_consumption_loaded_l_per_km,
+            "diesel_consumption_empty_l_per_km": c.calculation_coefficients.transport_diesel_consumption_empty_l_per_km,
+            "truck_payload_tons": c.calculation_coefficients.transport_truck_payload_tons,
+            "diesel_emission_factor_kgco2eq_per_l": c.calculation_coefficients.transport_diesel_emission_factor_kgco2eq_per_l,
         }
         
         # Chercher dans les facteurs fournis

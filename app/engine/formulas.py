@@ -1,35 +1,42 @@
 """
-Formules réutilisables pour les calculs GES
+Reusable formulas for GHG calculations.
 """
 from typing import Optional
+
+from app.utils.calculation_constants import DEFAULT_CONSTANTS
+
+
+def _resolve_constants(constants=None):
+    """Return the provided constants or fall back to DEFAULT_CONSTANTS."""
+    return constants if constants is not None else DEFAULT_CONSTANTS
 
 
 def convert_to_gco2eq_per_mj(
     value_kgco2eq: float,
     biomethane_injected_m3: float,
-    # biomethane_lower_heating_value_mj_per_m3 retiré - vient de DEFAULT_CONSTANTS.physical
+    constants=None,
 ) -> float:
     """
-    Convertit une valeur en kgCO₂eq en gCO₂eq/MJ de biométhane
-    
+    Convert a value in kgCO2eq to gCO2eq/MJ of biomethane.
+
     Args:
-        value_kgco2eq: Valeur en kgCO₂eq
-        biomethane_injected_m3: Volume de biométhane injecté (m³)
-        # biomethane_lower_heating_value_mj_per_m3: Vient de DEFAULT_CONSTANTS.physical
-    
+        value_kgco2eq: Value in kgCO2eq
+        biomethane_injected_m3: Volume of injected biomethane (m3)
+        constants: Injected CalculationConstants (falls back to DEFAULT_CONSTANTS)
+
     Returns:
-        Valeur en gCO₂eq/MJ
+        Value in gCO2eq/MJ
     """
-    from app.utils.calculation_constants import DEFAULT_CONSTANTS
-    lhv_mj_per_m3 = DEFAULT_CONSTANTS.physical.biomethane_lower_heating_value_mj_per_m3
+    c = _resolve_constants(constants)
+    lhv_mj_per_m3 = c.physical.biomethane_lower_heating_value_mj_per_m3
     if biomethane_injected_m3 <= 0 or lhv_mj_per_m3 <= 0:
         return 0.0
-    
+
     total_mj = biomethane_injected_m3 * lhv_mj_per_m3
     if total_mj <= 0:
         return 0.0
-    
-    # Conversion : kgCO₂eq -> gCO₂eq (×1000) puis division par MJ
+
+    # Conversion: kgCO2eq -> gCO2eq (*1000) then divide by MJ
     return (value_kgco2eq * 1000) / total_mj
 
 
@@ -39,15 +46,15 @@ def calculate_organic_matter_tons(
     organic_matter_rate: float
 ) -> float:
     """
-    Calcule la quantité de matière organique en tonnes
-    
+    Calculate the quantity of organic matter in tonnes.
+
     Args:
-        quantity_tons: Quantité totale en tonnes
-        dry_matter_rate: Taux de matière sèche (0-1)
-        organic_matter_rate: Taux de matière organique (0-1)
-    
+        quantity_tons: Total quantity in tonnes
+        dry_matter_rate: Dry matter rate (0-1)
+        organic_matter_rate: Organic matter rate (0-1)
+
     Returns:
-        Quantité de matière organique en tonnes
+        Quantity of organic matter in tonnes
     """
     return quantity_tons * dry_matter_rate * organic_matter_rate
 
@@ -58,17 +65,17 @@ def calculate_aggregated_bmp_nm3ch4_per_tfm(
     dry_matter_rate: float
 ) -> float:
     """
-    Calcule le BMP agrégé en Nm³CH₄/tFM
-    
-    Formule : BMP * %MO * %MS
-    
+    Calculate the aggregated BMP in Nm3CH4/tFM.
+
+    Formula: BMP * %OM * %DM
+
     Args:
-        bmp_m3ch4_per_tom: Potentiel méthane en m³ CH₄/tOM (tonne de matière organique)
-        organic_matter_rate: Taux de matière organique (0-1)
-        dry_matter_rate: Taux de matière sèche (0-1)
-    
+        bmp_m3ch4_per_tom: Methane potential in m3 CH4/tOM
+        organic_matter_rate: Organic matter rate (0-1)
+        dry_matter_rate: Dry matter rate (0-1)
+
     Returns:
-        BMP agrégé en Nm³CH₄/tFM (tonne de matière fraîche)
+        Aggregated BMP in Nm3CH4/tFM
     """
     return bmp_m3ch4_per_tom * organic_matter_rate * dry_matter_rate
 
@@ -82,42 +89,27 @@ def calculate_feedstock_transport_emission_kgco2eq(
     diesel_emission_factor_kgco2eq_per_l: float
 ) -> float:
     """
-    Calcule les émissions de transport d'une matière première (feedstock) vers le site en kgCO₂eq
-    
-    Formule :
-    1. Calculer le nombre de trajets nécessaires : quantité / payload (décimal)
-    2. Pour chaque trajet : aller chargé + retour vide
-       - Aller chargé : distance × consommation_chargé
-       - Retour vide : distance × consommation_vide
-    3. Consommation diesel totale = nombre_trajets × (conso_aller + conso_retour)
-    4. Émissions = consommation_diesel_totale × facteur_émission_diesel
-    
+    Calculate transport emissions for a feedstock in kgCO2eq.
+
     Args:
-        quantity_tons: Quantité de matière première (tonnes)
-        distance_km: Distance de transport (km)
-        diesel_consumption_loaded_l_per_km: Consommation diesel camion chargé (l/km)
-        diesel_consumption_empty_l_per_km: Consommation diesel camion vide (l/km)
-        truck_payload_tons: Payload du camion (tonnes)
-        diesel_emission_factor_kgco2eq_per_l: Facteur d'émission diesel (kgCO₂eq/l)
-    
+        quantity_tons: Feedstock quantity (tonnes)
+        distance_km: Transport distance (km)
+        diesel_consumption_loaded_l_per_km: Diesel consumption loaded truck (l/km)
+        diesel_consumption_empty_l_per_km: Diesel consumption empty truck (l/km)
+        truck_payload_tons: Truck payload (tonnes)
+        diesel_emission_factor_kgco2eq_per_l: Diesel emission factor (kgCO2eq/l)
+
     Returns:
-        Émissions de transport en kgCO₂eq
+        Transport emissions in kgCO2eq
     """
     if quantity_tons <= 0 or distance_km <= 0:
         return 0.0
-    
-    # Calculer le nombre de trajets nécessaires (décimal, pas d'arrondi)
+
     number_of_trips = quantity_tons / truck_payload_tons
-    
-    # Pour chaque trajet : aller chargé + retour vide
     diesel_per_trip_l = (distance_km * diesel_consumption_loaded_l_per_km) + (distance_km * diesel_consumption_empty_l_per_km)
-    
-    # Consommation diesel totale pour tous les trajets
     total_diesel_l = number_of_trips * diesel_per_trip_l
-    
-    # Émissions totales en kgCO₂eq
     emission_kgco2eq = total_diesel_l * diesel_emission_factor_kgco2eq_per_l
-    
+
     return emission_kgco2eq
 
 
@@ -126,34 +118,29 @@ def calculate_theoretical_biomethane_capacity(
     methane_content_in_biogas_percent: float = 0.5
 ) -> float:
     """
-    Calcule la capacité théorique de production de biométhane en Nm³
-    
+    Calculate the theoretical biomethane production capacity in Nm3.
+
     Args:
-        feedstocks: Liste de feedstocks avec quantity_tons, dry_matter_fraction,
+        feedstocks: List of feedstocks with quantity_tons, dry_matter_fraction,
                    organic_matter_fraction, methane_potential_m3_per_tom
-        methane_content_in_biogas_percent: Teneur en méthane dans le biogaz (%)
-    
+        methane_content_in_biogas_percent: Methane content in biogas (%)
+
     Returns:
-        Capacité théorique en Nm³
+        Theoretical capacity in Nm3
     """
     total_capacity = 0.0
-    
+
     for feedstock in feedstocks:
-        # Calculer la matière organique
         om_tons = calculate_organic_matter_tons(
             feedstock.quantity_tons,
             feedstock.dry_matter_fraction,
             feedstock.organic_matter_fraction
         )
-        
-        # Potentiel méthane en m³ CH₄
         ch4_m3 = om_tons * feedstock.methane_potential_m3_per_tom
-        
-        # Conversion en biométhane (Nm³) : CH₄ / teneur en méthane
         if methane_content_in_biogas_percent > 0:
             biomethane_nm3 = ch4_m3 / (methane_content_in_biogas_percent / 100.0)
             total_capacity += biomethane_nm3
-    
+
     return total_capacity
 
 
@@ -164,64 +151,53 @@ def calculate_capacity_indicators(
     biogas_self_consumption_boiler_m3: float,
     biogas_self_consumption_chp_m3: float,
     biogas_flaring_m3: float,
-    methane_content_in_biogas_percent: float = 0.5
+    methane_content_in_biogas_percent: float = 0.5,
+    constants=None,
 ) -> dict:
     """
-    Calcule tous les indicateurs de capacité
-    
+    Calculate all capacity indicators.
+
+    Args:
+        constants: Injected CalculationConstants (falls back to DEFAULT_CONSTANTS)
+
     Returns:
-        Dictionnaire avec tous les indicateurs
+        Dictionary with all indicators
     """
-    # Capacité estimée d'injection (Nm³/h)
+    c = _resolve_constants(constants)
+
     estimated_injection_capacity_nm3_per_h = (
         biomethane_injected_m3 / production_period_hours if production_period_hours > 0 else 0.0
     )
-    
-    # Capacité théorique (Nm³)
+
     theoretical_capacity_nm3 = calculate_theoretical_biomethane_capacity(
         feedstocks,
         methane_content_in_biogas_percent
     )
-    
-    # Autoconsommation totale
+
     total_self_consumption_biogas_m3 = (
         biogas_self_consumption_boiler_m3 +
         biogas_self_consumption_chp_m3 +
         biogas_flaring_m3
     )
-    
-    # Ratios
+
     efficiency_ratio = (
         biomethane_injected_m3 / theoretical_capacity_nm3
         if theoretical_capacity_nm3 > 0 else 0.0
     )
-    
-    # Production biogaz totale (approximation)
-    # Note: Cette valeur devrait être calculée plus précisément
+
     total_biogas_production_m3 = theoretical_capacity_nm3 / (methane_content_in_biogas_percent / 100.0)
-    
+
     self_consumption_ratio_biogas = (
         (total_self_consumption_biogas_m3 / total_biogas_production_m3 * 100)
         if total_biogas_production_m3 > 0 else 0.0
     )
-    
-    # Production biométhane totale (injecté + autoconsommation convertie)
-    # Approximation : on suppose que l'autoconsommation est en biogaz, pas en biométhane
-    injection_ratio = 100.0  # Par défaut, tout est injecté
-    
-    # Calculer la capacité totale de biométhane (injecté + autoconsommation convertie en biométhane)
-    # Approximation : on suppose que l'autoconsommation biogaz peut être convertie en biométhane
-    # avec le même taux de CH4 que le biogaz moyen
-    from app.utils.calculation_constants import DEFAULT_CONSTANTS
-    lhv_mj_per_m3 = DEFAULT_CONSTANTS.physical.biomethane_lower_heating_value_mj_per_m3
-    
-    # Capacité totale de biométhane (injecté + autoconsommation convertie)
-    # On suppose que l'autoconsommation biogaz est convertie en biométhane avec le taux CH4 moyen
-    total_biomethane_capacity_m3 = biomethane_injected_m3  # Pour l'instant, on prend juste l'injecté
-    
-    # Capacité énergétique totale
+
+    injection_ratio = 100.0
+
+    lhv_mj_per_m3 = c.physical.biomethane_lower_heating_value_mj_per_m3
+    total_biomethane_capacity_m3 = biomethane_injected_m3
     total_energy_capacity_mj = total_biomethane_capacity_m3 * lhv_mj_per_m3
-    
+
     return {
         "estimated_injection_capacity_nm3_per_h": estimated_injection_capacity_nm3_per_h,
         "theoretical_capacity_nm3": theoretical_capacity_nm3,
@@ -237,4 +213,3 @@ def calculate_capacity_indicators(
         "total_energy_mj": total_energy_capacity_mj,
         "total_energy_capacity_mj": total_energy_capacity_mj,
     }
-

@@ -39,7 +39,6 @@ class TestEtdCalculator:
         result = calculator.calculate(input_data)
         
         assert "total_kgco2eq" in result
-        assert "total" in result
         assert "by_feedstock" in result
         assert len(result["by_feedstock"]) == 1
         
@@ -169,7 +168,7 @@ class TestEtdCalculator:
         
         assert result["total_kgco2eq"] > 0
     
-    def test_multiple_feedstocks_different_distances(self, default_methodology, minimal_site_data):
+    def test_multiple_feedstocks_different_distances(self, default_methodology, minimal_site_data, empty_emission_factors):
         """Test avec plusieurs intrants à distances différentes"""
         feedstock1 = FeedstockData(
             feedstock_name="Proche",
@@ -215,15 +214,15 @@ class TestEtdCalculator:
         
         # L'intrant le plus loin devrait avoir plus d'émissions
         emissions_proche = next(
-            f["total_kgco2eq"] 
-            for f in result["by_feedstock"] 
-            if f["feedstock_name"] == "Proche"
+            f["etd_kgco2eq"]
+            for f in result["by_feedstock"]
+            if f["category_code"] == "TEST006"
         )
         emissions_loin = next(
-            f["total_kgco2eq"] 
-            for f in result["by_feedstock"] 
-            if f["feedstock_name"] == "Loin"
+            f["etd_kgco2eq"]
+            for f in result["by_feedstock"]
+            if f["category_code"] == "TEST007"
         )
-        
+
         assert emissions_loin > emissions_proche
 

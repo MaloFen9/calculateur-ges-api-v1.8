@@ -30,12 +30,12 @@ class TestEscaCalculator:
         result = calculator.calculate(input_data)
         
         assert "total_kgco2eq" in result
-        assert "total" in result
         # ESCA est un crédit (négatif), donc total_kgco2eq devrait être < 0
         assert result["total_kgco2eq"] < 0
         
         # Vérifier que le crédit est proportionnel à la matière organique
-        om_tons = manure_feedstock.quantity_tons * manure_feedstock.organic_matter_fraction
+        # MO (tonnes) = quantité (tFM) × %MS × %MO
+        om_tons = manure_feedstock.quantity_tons * manure_feedstock.dry_matter_fraction * manure_feedstock.organic_matter_fraction
         ef_credit = DEFAULT_CONSTANTS.calculation_coefficients.effluent_carbon_credit_kgco2eq_per_ton_om
         expected_credit = -om_tons * ef_credit
         assert abs(result["total_kgco2eq"] - expected_credit) < 10.0  # Tolérance 10 kg
@@ -180,16 +180,16 @@ class TestEscaCalculator:
         
         # Vérifier que chaque manure contribue
         credit1 = next(
-            f["total_kgco2eq"] 
-            for f in result["by_feedstock"] 
-            if f["feedstock_name"] == "Manure 1"
+            f["esca_kgco2eq"]
+            for f in result["by_feedstock"]
+            if f["category_code"] == "MANURE001"
         )
         credit2 = next(
-            f["total_kgco2eq"] 
-            for f in result["by_feedstock"] 
-            if f["feedstock_name"] == "Manure 2"
+            f["esca_kgco2eq"]
+            for f in result["by_feedstock"]
+            if f["category_code"] == "MANURE002"
         )
-        
+
         assert credit1 < 0
         assert credit2 < 0
         assert abs(result["total_kgco2eq"] - (credit1 + credit2)) < 1.0

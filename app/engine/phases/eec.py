@@ -14,13 +14,19 @@ from app.engine.formulas import calculate_aggregated_bmp_nm3ch4_per_tfm
 from app.utils.calculation_constants import DEFAULT_CONSTANTS
 
 
+def _resolve_constants(constants=None):
+    """Return the provided constants or fall back to DEFAULT_CONSTANTS."""
+    return constants if constants is not None else DEFAULT_CONSTANTS
+
+
 def calculate_feedstock_emission_kgco2eq(
     feedstock: FeedstockData,
     cultivation_factors: list,
     seeds_factors: list,
     n2o_cultivation_factors: list,
     energy_factors: list,
-    input_data=None
+    input_data=None,
+    constants=None
 ) -> float:
     """
     Calcule les émissions d'un substrat en kgCO₂eq
@@ -49,7 +55,8 @@ def calculate_feedstock_emission_kgco2eq(
             seeds_factors=seeds_factors,
             n2o_cultivation_factors=n2o_cultivation_factors,
             energy_factors=energy_factors,
-            input_data=input_data  # Passer input_data pour accès à methodology
+            input_data=input_data,
+            constants=constants
         )
     
     # Si ce n'est PAS une culture → utiliser production_emission_value_kgco2eq_per_tfm
@@ -67,7 +74,8 @@ def calculate_crop_emission_from_activity_data(
     seeds_factors: list,
     n2o_cultivation_factors: list,
     energy_factors: list,
-    input_data: Optional[CalculationInputSchema] = None
+    input_data: Optional[CalculationInputSchema] = None,
+    constants=None
 ) -> float:
     """
     Calcule les émissions d'une culture à partir des données d'activité et facteurs d'émission
@@ -81,8 +89,7 @@ def calculate_crop_emission_from_activity_data(
     - Émissions fertilisants azotés organiques (facteurs dans FertilizerInput + N2O via emission_factors.n2o_cultivation)
     - Émissions autres fertilisants (facteurs dans FertilizerInput)
     - Émissions produits phytosanitaires (facteurs dans PhytosanitaryProductInput)
-    - Émissions consommation diesel (facteurs dans emission_factors.energy avec method_code "diesel_agriculture")
-    - Émissions consommation électricité (facteurs dans emission_factors.energy avec method_code "electricity_agriculture")
+    - Émissions consommation énergétique (facteurs embarqués dans EnergyConsumptionInput)
     
     Args:
         feedstock: Données du substrat (avec crop_attributes)
@@ -94,9 +101,10 @@ def calculate_crop_emission_from_activity_data(
     Returns:
         Émissions totales en kgCO₂eq
     """
+    c = _resolve_constants(constants)
     if crop_attrs is None:
         return 0.0
-    
+
     total_emission_kgco2eq = 0.0
     
     # Calculer le rendement en tFM/ha pour convertir les valeurs par ha
@@ -124,38 +132,39 @@ def calculate_crop_emission_from_activity_data(
     if crop_attrs.crop_type:
         seeds_emission_kgco2eq = _calculate_seeds_emission_kgco2eq(
             crop_type=crop_attrs.crop_type,
-            seeds_input=crop_attrs.seeds,  # NOUVEAU : utiliser SeedsInput
+            seeds_input=crop_attrs.seeds,
             seeds_factors_from_db=seeds_factors,
             yield_tfm_per_ha=yield_tfm_per_ha,
-            quantity_tons=feedstock.quantity_tons
+            quantity_tons=feedstock.quantity_tons,
+            constants=c
         )
         total_emission_kgco2eq += seeds_emission_kgco2eq
     
     # 1. Fertilisants azotés chimiques
     if crop_attrs.chemical_n_fertilizers:
         for fert in crop_attrs.chemical_n_fertilizers:
-            # Charger les facteurs d'émission depuis DEFAULT_CONSTANTS
-            fertilizer_emissions = DEFAULT_CONSTANTS.synthetic_fertilizer_emission_factors.get_fertilizer_emissions(
+            # Charger les facteurs d'émission depuis les constantes injectées
+            fertilizer_emissions = c.synthetic_fertilizer_emission_factors.get_fertilizer_emissions(
                 fert.fertilizer_type_code
             )
-            
+
             # IMPORTANT: amount_kgN_per_ha est déjà dans l'unité du facteur d'émission (kg N/ha)
             # Calculer les émissions brutes (CO2, CH4, N2O) en kg par hectare
             co2_kg_per_ha = fert.amount_kgN_per_ha * (fertilizer_emissions["co2"] / 1000.0)
             ch4_kg_per_ha = fert.amount_kgN_per_ha * (fertilizer_emissions["ch4"] / 1000.0)
             n2o_kg_per_ha = fert.amount_kgN_per_ha * (fertilizer_emissions["n2o"] / 1000.0)
-            
+
             # Appliquer les GWP depuis la méthodologie
-            gwp_values = DEFAULT_CONSTANTS.get_gwp(gwp_method)
+            gwp_values = c.get_gwp(gwp_method)
             emission_kgco2eq_per_ha = (
                 co2_kg_per_ha * 1.0 +  # CO2 a GWP = 1
                 ch4_kg_per_ha * gwp_values["ch4"] +
                 n2o_kg_per_ha * gwp_values["n2o"]
             )
-            
+
             emission_per_tfm = emission_kgco2eq_per_ha / yield_tfm_per_ha
             total_emission_kgco2eq += emission_per_tfm * feedstock.quantity_tons
-            
+
             # Émissions N2O au champ : utiliser directement amount_kgN_per_ha (déjà en kg N/ha)
             if fert.amount_kgN_per_ha > 0:
                 n2o_emission_kgco2eq = _calculate_n2o_fertilizer_emission_kgco2eq(
@@ -163,35 +172,36 @@ def calculate_crop_emission_from_activity_data(
                     fertilizer_type="chemical",
                     yield_tfm_per_ha=yield_tfm_per_ha,
                     quantity_tons=feedstock.quantity_tons,
-                    gwp_method=gwp_method
+                    gwp_method=gwp_method,
+                    constants=c
                 )
                 total_emission_kgco2eq += n2o_emission_kgco2eq
     
     # 2. Fertilisants azotés organiques
     if crop_attrs.organic_n_fertilizers:
         for fert in crop_attrs.organic_n_fertilizers:
-            # Charger les facteurs d'émission depuis DEFAULT_CONSTANTS
-            fertilizer_emissions = DEFAULT_CONSTANTS.synthetic_fertilizer_emission_factors.get_fertilizer_emissions(
+            # Charger les facteurs d'émission depuis les constantes injectées
+            fertilizer_emissions = c.synthetic_fertilizer_emission_factors.get_fertilizer_emissions(
                 fert.fertilizer_type_code
             )
-            
+
             # IMPORTANT: amount_kgN_per_ha est déjà dans l'unité du facteur d'émission (kg N/ha)
             # Calculer les émissions brutes (CO2, CH4, N2O) en kg par hectare
             co2_kg_per_ha = fert.amount_kgN_per_ha * (fertilizer_emissions["co2"] / 1000.0)
             ch4_kg_per_ha = fert.amount_kgN_per_ha * (fertilizer_emissions["ch4"] / 1000.0)
             n2o_kg_per_ha = fert.amount_kgN_per_ha * (fertilizer_emissions["n2o"] / 1000.0)
-            
+
             # Appliquer les GWP depuis la méthodologie
-            gwp_values = DEFAULT_CONSTANTS.get_gwp(gwp_method)
+            gwp_values = c.get_gwp(gwp_method)
             emission_kgco2eq_per_ha = (
                 co2_kg_per_ha * 1.0 +  # CO2 a GWP = 1
                 ch4_kg_per_ha * gwp_values["ch4"] +
                 n2o_kg_per_ha * gwp_values["n2o"]
             )
-            
+
             emission_per_tfm = emission_kgco2eq_per_ha / yield_tfm_per_ha
             total_emission_kgco2eq += emission_per_tfm * feedstock.quantity_tons
-            
+
             # Émissions N2O au champ : utiliser directement amount_kgN_per_ha (déjà en kg N/ha)
             if fert.amount_kgN_per_ha > 0:
                 n2o_emission_kgco2eq = _calculate_n2o_fertilizer_emission_kgco2eq(
@@ -199,33 +209,34 @@ def calculate_crop_emission_from_activity_data(
                     fertilizer_type="organic",
                     yield_tfm_per_ha=yield_tfm_per_ha,
                     quantity_tons=feedstock.quantity_tons,
-                    gwp_method=gwp_method
+                    gwp_method=gwp_method,
+                    constants=c
                 )
                 total_emission_kgco2eq += n2o_emission_kgco2eq
     
     # 3. Autres fertilisants (P, K, NPK, MgO, Na, etc.)
     if crop_attrs.other_fertilizers:
         for fert in crop_attrs.other_fertilizers:
-            # Charger les facteurs d'émission depuis DEFAULT_CONSTANTS
-            fertilizer_emissions = DEFAULT_CONSTANTS.synthetic_fertilizer_emission_factors.get_fertilizer_emissions(
+            # Charger les facteurs d'émission depuis les constantes injectées
+            fertilizer_emissions = c.synthetic_fertilizer_emission_factors.get_fertilizer_emissions(
                 fert.fertilizer_type_code
             )
-            
+
             # IMPORTANT: amount_kgN_per_ha est déjà dans l'unité du facteur d'émission
             # (kg P₂O₅/ha si facteur en kg P₂O₅, kg K₂O/ha si facteur en kg K₂O, etc.)
             # Calculer les émissions brutes (CO2, CH4, N2O) en kg par hectare
             co2_kg_per_ha = fert.amount_kgN_per_ha * (fertilizer_emissions["co2"] / 1000.0)
             ch4_kg_per_ha = fert.amount_kgN_per_ha * (fertilizer_emissions["ch4"] / 1000.0)
             n2o_kg_per_ha = fert.amount_kgN_per_ha * (fertilizer_emissions["n2o"] / 1000.0)
-            
+
             # Appliquer les GWP depuis la méthodologie
-            gwp_values = DEFAULT_CONSTANTS.get_gwp(gwp_method)
+            gwp_values = c.get_gwp(gwp_method)
             emission_kgco2eq_per_ha = (
                 co2_kg_per_ha * 1.0 +  # CO2 a GWP = 1
                 ch4_kg_per_ha * gwp_values["ch4"] +
                 n2o_kg_per_ha * gwp_values["n2o"]
             )
-            
+
             emission_per_tfm = emission_kgco2eq_per_ha / yield_tfm_per_ha
             total_emission_kgco2eq += emission_per_tfm * feedstock.quantity_tons
     
@@ -240,41 +251,14 @@ def calculate_crop_emission_from_activity_data(
             emission_per_tfm = emission_kgco2eq_per_ha / yield_tfm_per_ha
             total_emission_kgco2eq += emission_per_tfm * feedstock.quantity_tons
     
-    # 5. Consommation diesel
-    if crop_attrs.diesel_use_l_per_ha is not None:
-        # Facteur d'émission diesel agricole (gCO₂eq/l)
-        # À récupérer depuis emission_factors.energy avec method_code "diesel_agriculture"
-        ef_diesel_factor = _find_energy_factor("diesel_agriculture", energy_factors)
-        if ef_diesel_factor:
-            # Convertir selon l'unité du facteur
-            ef_diesel_kgco2eq_per_l = ef_diesel_factor.value
-            if ef_diesel_factor.unit.startswith("g"):
-                ef_diesel_kgco2eq_per_l = ef_diesel_kgco2eq_per_l / 1000.0  # Convertir en kgCO2eq/l
-        else:
-            # Valeur par défaut si facteur non trouvé (ISCC 205) : 3.14 kgCO₂eq/l
-            ef_diesel_kgco2eq_per_l = DEFAULT_CONSTANTS.calculation_coefficients.transport_diesel_emission_factor_kgco2eq_per_l
-        
-        emission_kgco2eq_per_ha = crop_attrs.diesel_use_l_per_ha * ef_diesel_kgco2eq_per_l
-        emission_per_tfm = emission_kgco2eq_per_ha / yield_tfm_per_ha
-        total_emission_kgco2eq += emission_per_tfm * feedstock.quantity_tons
-    
-    # 6. Consommation électricité agricole
-    if crop_attrs.electricity_use_kwh_per_ha is not None:
-        # Facteur d'émission électricité agricole (kgCO₂eq/kWh)
-        # À récupérer depuis emission_factors.energy avec method_code "electricity_agriculture"
-        ef_electricity_factor = _find_energy_factor("electricity_agriculture", energy_factors)
-        if ef_electricity_factor:
-            # Convertir selon l'unité du facteur
-            ef_electricity_kgco2eq_per_kwh = ef_electricity_factor.value
-            if ef_electricity_factor.unit.startswith("g"):
-                ef_electricity_kgco2eq_per_kwh = ef_electricity_kgco2eq_per_kwh / 1000.0  # Convertir en kgCO2eq/kWh
-        else:
-            # Valeur par défaut si facteur non trouvé (France RED)
-            ef_electricity_kgco2eq_per_kwh = DEFAULT_CONSTANTS.calculation_coefficients.agriculture_electricity_emission_factor_default_kgco2eq_per_kwh
-        
-        emission_kgco2eq_per_ha = crop_attrs.electricity_use_kwh_per_ha * ef_electricity_kgco2eq_per_kwh
-        emission_per_tfm = emission_kgco2eq_per_ha / yield_tfm_per_ha
-        total_emission_kgco2eq += emission_per_tfm * feedstock.quantity_tons
+    # 5. Energy consumptions (generic loop)
+    if crop_attrs.energy_consumptions:
+        for ec in crop_attrs.energy_consumptions:
+            if ec.amount_per_ha and ec.amount_per_ha > 0:
+                ef_kgco2eq = _normalize_emission_factor(ec.emission_factor_value, ec.emission_factor_unit)
+                emission_kgco2eq_per_ha = ec.amount_per_ha * ef_kgco2eq
+                emission_per_tfm = emission_kgco2eq_per_ha / yield_tfm_per_ha
+                total_emission_kgco2eq += emission_per_tfm * feedstock.quantity_tons
     
     return total_emission_kgco2eq
 
@@ -338,7 +322,8 @@ def _calculate_seeds_emission_kgco2eq(
     seeds_input: Optional[SeedsInput],
     seeds_factors_from_db: list,
     yield_tfm_per_ha: float,
-    quantity_tons: float
+    quantity_tons: float,
+    constants=None
 ) -> float:
     """
     Calcule les émissions des semences en kgCO2eq
@@ -353,13 +338,14 @@ def _calculate_seeds_emission_kgco2eq(
     Returns:
         Émissions totales en kgCO2eq
     """
+    c = _resolve_constants(constants)
     # 1. Déterminer la quantité de semences en kg/ha
     if seeds_input:
         # Utiliser la valeur fournie par l'utilisateur
         seeds_quantity_kg_per_ha = seeds_input.get_quantity_kg_per_ha()
     else:
         # Utiliser la valeur par défaut selon le type de culture
-        seeds_quantity_kg_per_ha = DEFAULT_CONSTANTS.seeds_emission_factors.get_seeds_consumption_kg_per_ha(crop_type)
+        seeds_quantity_kg_per_ha = c.seeds_emission_factors.get_seeds_consumption_kg_per_ha(crop_type)
         
         if seeds_quantity_kg_per_ha <= 0:
             return 0.0
@@ -374,8 +360,8 @@ def _calculate_seeds_emission_kgco2eq(
             seeds_factor.unit
         )
     else:
-        # Utiliser la valeur par défaut depuis DEFAULT_CONSTANTS (en gCO2eq/kg)
-        seeds_ef_gco2eq_per_kg = DEFAULT_CONSTANTS.seeds_emission_factors.get_seeds_ef_gco2eq_per_kg(crop_type)
+        # Utiliser la valeur par défaut depuis les constantes injectées (en gCO2eq/kg)
+        seeds_ef_gco2eq_per_kg = c.seeds_emission_factors.get_seeds_ef_gco2eq_per_kg(crop_type)
         seeds_ef_kgco2eq_per_kg = seeds_ef_gco2eq_per_kg / 1000.0  # Convertir g → kg
     
     # 3. Calculer les émissions
@@ -398,7 +384,8 @@ def _calculate_n2o_fertilizer_emission_kgco2eq(
     fertilizer_type: str,  # "chemical" ou "organic"
     yield_tfm_per_ha: float,
     quantity_tons: float,
-    gwp_method: str = "AR6_100"  # Valeur par défaut, mais devrait être passé depuis input_data
+    gwp_method: str = "AR6_100",
+    constants=None
 ) -> float:
     """
     Calcule les émissions N2O des fertilisants azotés selon la méthode IPCC
@@ -419,7 +406,8 @@ def _calculate_n2o_fertilizer_emission_kgco2eq(
     Returns:
         Émissions totales en kgCO2eq
     """
-    n2o_factors = DEFAULT_CONSTANTS.n2o_cultivation_factors
+    c = _resolve_constants(constants)
+    n2o_factors = c.n2o_cultivation_factors
     
     # 1. N2O direct (kgN2O-N/ha)
     # Utiliser le facteur approprié selon le type de fertilisant (chimique ou organique)
@@ -447,7 +435,7 @@ def _calculate_n2o_fertilizer_emission_kgco2eq(
     
     # 6. Convertir N2O en CO2eq (multiplication par GWP)
     # Utiliser le GWP depuis DEFAULT_CONSTANTS (selon la méthodologie)
-    gwp_values = DEFAULT_CONSTANTS.get_gwp(gwp_method)
+    gwp_values = c.get_gwp(gwp_method)
     gwp_n2o = gwp_values["n2o"]
     total_co2eq_kg_per_ha = total_n2o_kg_per_ha * gwp_n2o
     
@@ -463,33 +451,26 @@ def _calculate_n2o_fertilizer_emission_kgco2eq(
     return total_emission_kgco2eq
 
 
-def _find_energy_factor(method_code: str, factors: list):
-    """Trouve le facteur d'émission énergétique correspondant par method_code"""
-    for factor in factors:
-        if factor.method_code.lower() == method_code.lower():
-            return factor
-    return None
-
-
 class EecCalculator:
     """Calculateur pour la phase Eec (cultivation)"""
     
-    def calculate(self, input_data: CalculationInputSchema) -> Dict[str, float]:
+    def calculate(self, input_data: CalculationInputSchema, constants=None) -> Dict[str, float]:
         """
         Calcule les émissions Eec (cultivation) en kgCO₂eq (brut)
         et le coefficient Eec en gCO₂eq/MJ pour chaque feedstock
-        
+
         Returns:
             {
                 "total_kgco2eq": float,  # Total Eec (kgCO₂eq)
                 "by_feedstock": [...]  # Détails par feedstock avec eec_kgco2eq et eec_coefficient_gco2eq_per_mj
             }
         """
+        c = _resolve_constants(constants)
         total_eec_kgco2eq = 0.0
         feedstock_details = []
-        
+
         # Récupérer le LHV depuis les constantes (on assimile biométhane à CH₄)
-        lhv_mj_per_m3 = DEFAULT_CONSTANTS.physical.biomethane_lower_heating_value_mj_per_m3
+        lhv_mj_per_m3 = c.physical.biomethane_lower_heating_value_mj_per_m3
         
         # Calculer l'énergie totale réalisée (biométhane injecté × LHV)
         biomethane_injected_m3 = input_data.site_data.biomethane_injected_volume_m3
@@ -522,10 +503,11 @@ class EecCalculator:
             eec_kgco2eq = calculate_feedstock_emission_kgco2eq(
                 feedstock,
                 input_data.emission_factors.cultivation,
-                input_data.emission_factors.cultivation,  # seeds_factors : utiliser les facteurs cultivation (peuvent contenir des facteurs de semences)
-                [],  # n2o_cultivation_factors : non utilisé, les facteurs sont dans DEFAULT_CONSTANTS
+                input_data.emission_factors.cultivation,  # seeds_factors
+                [],  # n2o_cultivation_factors
                 input_data.emission_factors.energy,
-                input_data  # Passer input_data pour accès à methodology
+                input_data,
+                constants=c
             )
             
             # 2. Calculer l'énergie théorique produite en MJ à partir de ce feedstock (pour Sn)
