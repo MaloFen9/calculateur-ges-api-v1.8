@@ -15,10 +15,15 @@ from app.engine.formulas import calculate_aggregated_bmp_nm3ch4_per_tfm
 from app.utils.calculation_constants import DEFAULT_CONSTANTS
 
 
+def _resolve_constants(constants=None):
+    """Return the provided constants or fall back to DEFAULT_CONSTANTS."""
+    return constants if constants is not None else DEFAULT_CONSTANTS
+
+
 class EscaCalculator:
     """Calculateur pour la phase Esca (amélioration des pratiques agricoles)"""
-    
-    def calculate(self, input_data: CalculationInputSchema) -> Dict[str, float]:
+
+    def calculate(self, input_data: CalculationInputSchema, constants=None) -> Dict[str, float]:
         """
         Calcule les émissions évitées Esca (amélioration des pratiques agricoles) en kgCO₂eq (brut)
         et le coefficient Esca en gCO₂eq/MJ pour chaque feedstock
@@ -29,11 +34,12 @@ class EscaCalculator:
                 "by_feedstock": [...]  # Détails par feedstock avec esca_kgco2eq et esca_coefficient_gco2eq_per_mj
             }
         """
+        c = _resolve_constants(constants)
         total_esca_kgco2eq = 0.0
         feedstock_details = []
-        
+
         # Récupérer le LHV (on assimile biométhane à CH₄)
-        lhv_mj_per_m3 = DEFAULT_CONSTANTS.physical.biomethane_lower_heating_value_mj_per_m3
+        lhv_mj_per_m3 = c.physical.biomethane_lower_heating_value_mj_per_m3
         
         # Énergie réelle totale basée sur le biométhane injecté
         biomethane_injected_m3 = input_data.site_data.biomethane_injected_volume_m3
@@ -84,7 +90,7 @@ class EscaCalculator:
                 )
                 
                 # Crédit carbone pour les effluents (négatif car crédit)
-                effluent_ef = DEFAULT_CONSTANTS.calculation_coefficients.effluent_carbon_credit_kgco2eq_per_ton_om
+                effluent_ef = c.calculation_coefficients.effluent_carbon_credit_kgco2eq_per_ton_om
                 effluent_carbon_credit = (
                     quantity_organic_matter_tons *
                     effluent_ef *
@@ -128,7 +134,7 @@ class EscaCalculator:
                     feedstock.dry_matter_fraction *
                     feedstock.organic_matter_fraction
                 )
-                effluent_ef = DEFAULT_CONSTANTS.calculation_coefficients.effluent_carbon_credit_kgco2eq_per_ton_om
+                effluent_ef = c.calculation_coefficients.effluent_carbon_credit_kgco2eq_per_ton_om
                 effluent_credit = (
                     quantity_organic_matter_tons *
                     effluent_ef *

@@ -13,6 +13,7 @@ from app.schemas.calculation_input import (
     FertilizerInput,
     SeedsInput,
     PhytosanitaryProductInput,
+    EnergyConsumptionInput,
     BiogasProcessingData,
     DigestateStorageData,
     BiogasUpgradingData,
@@ -157,9 +158,21 @@ def create_golden_test_input() -> CalculationInputSchema:
                 )
             ],
             
-            # Consommations énergétiques ITK
-            diesel_use_l_per_ha=120.0,  # 120 l/ha (labour, semis, récolte)
-            electricity_use_kwh_per_ha=50.0,  # 50 kWh/ha (irrigation, ventilation)
+            # Energy consumptions
+            energy_consumptions=[
+                EnergyConsumptionInput(
+                    energy_type_code="diesel",
+                    amount_per_ha=120.0,
+                    emission_factor_value=3.14,
+                    emission_factor_unit="kgCO2eq/L",
+                ),
+                EnergyConsumptionInput(
+                    energy_type_code="electricity",
+                    amount_per_ha=50.0,
+                    emission_factor_value=0.074,
+                    emission_factor_unit="kgCO2eq/kWh",
+                ),
+            ]
             
             # Pas de stockage carbone ni conversion prairie
             soil_carbon_delta_kgco2eq_per_tfm=None,

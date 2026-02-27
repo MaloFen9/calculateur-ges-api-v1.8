@@ -23,8 +23,8 @@ class TestGHGCalculatorIntegration:
         
         # Vérifier la structure de sortie
         assert result.red_coefficients is not None
-        assert result.feedstock_coefficients is not None
-        assert len(result.feedstock_coefficients) == 3
+        assert result.red_coefficients.feedstock_coefficients is not None
+        assert len(result.red_coefficients.feedstock_coefficients) == 3
         
         # Vérifier que tous les coefficients RED sont calculés
         assert result.red_coefficients.eec_gco2eq_per_mj is not None
@@ -42,8 +42,8 @@ class TestGHGCalculatorIntegration:
         assert result.total_emissions_kgco2eq is not None
         
         # Vérifier que chaque intrant a ses coefficients
-        for feedstock_coef in result.feedstock_coefficients:
-            assert feedstock_coef.feedstock_name is not None
+        for feedstock_coef in result.red_coefficients.feedstock_coefficients:
+            assert feedstock_coef.category_code is not None
             assert feedstock_coef.eec_gco2eq_per_mj is not None
             assert feedstock_coef.etd_gco2eq_per_mj is not None
     
@@ -162,16 +162,17 @@ class TestGHGCalculatorIntegration:
         
         # Vérifier tous les champs de sortie
         assert hasattr(result, 'red_coefficients')
-        assert hasattr(result, 'feedstock_coefficients')
+        assert hasattr(result.red_coefficients, 'feedstock_coefficients')
         assert hasattr(result, 'total_emissions_kgco2eq')
-        assert hasattr(result, 'process_details')
+        assert hasattr(result, 'postes')
         assert hasattr(result, 'capacity_indicators')
-        
+
         # Vérifier les détails du processus
-        assert result.process_details is not None
-        assert hasattr(result.process_details, 'ep_total_kgco2eq')
-        
+        assert result.postes is not None
+        assert hasattr(result.postes, 'process_detail')
+        assert hasattr(result.postes.process_detail, 'total')
+
         # Vérifier les indicateurs de capacité
         assert result.capacity_indicators is not None
-        assert hasattr(result.capacity_indicators, 'total_biomethane_produced_m3')
+        assert hasattr(result.capacity_indicators, 'total_biomethane_capacity_m3')
 

@@ -206,6 +206,7 @@ class DefaultValuesConstants:
             # Alias pour compatibilité
             "psa": self.CH4_SLIP_PSA,
             "membrane": self.CH4_SLIP_MEMBRANE,
+            "organic_solvents": self.CH4_SLIP_ORGANIC_SOLVENTS,
         }
     
     @property
@@ -345,6 +346,10 @@ class CalculationCoefficientsConstants:
     transport_truck_payload_tons: float = 27.0  # Payload camion standard (tonnes)
     transport_diesel_emission_factor_kgco2eq_per_l: float = 3.14  # Facteur d'émission diesel (kgCO₂eq/l) - ISCC 205
     
+    # Valeur de référence combustible fossile RED II (EU)
+    # Source : RED II Annexe V, comparateur fossile pour biométhane (chauffage)
+    fossil_fuel_reference_gco2eq_per_mj: float = 80.0  # gCO₂eq/MJ
+
     # Facteur d'émission électricité agricole par défaut (EEC)
     # Source : Valeur standard pour électricité agricole (France RED)
     agriculture_electricity_emission_factor_default_kgco2eq_per_kwh: float = 0.074  # kgCO₂eq/kWh

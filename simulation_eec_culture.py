@@ -7,6 +7,7 @@ from app.schemas.calculation_input import (
     CropAttributes,
     FertilizerInput,
     PhytosanitaryProductInput,
+    EnergyConsumptionInput,
     BiogasProcessingData,
     DigestateStorageData,
     BiogasUpgradingData,
@@ -142,9 +143,21 @@ feedstock = FeedstockData(
             )
         ],
         
-        # Consommation énergétique
-        diesel_use_l_per_ha=45.0,  # 45 l/ha
-        electricity_use_kwh_per_ha=25.0,  # 25 kWh/ha
+        # Energy consumptions
+        energy_consumptions=[
+            EnergyConsumptionInput(
+                energy_type_code="diesel_agriculture",
+                amount_per_ha=45.0,  # 45 l/ha
+                emission_factor_value=3.14,
+                emission_factor_unit="kgCO2eq/L",
+            ),
+            EnergyConsumptionInput(
+                energy_type_code="agriculture_electricity",
+                amount_per_ha=25.0,  # 25 kWh/ha
+                emission_factor_value=0.0599,
+                emission_factor_unit="kgCO2eq/kWh",
+            ),
+        ],
     )
 )
 
@@ -315,25 +328,18 @@ for i, ppp in enumerate(feedstock.crop_attributes.plant_protection_products):
 details["produits_phytosanitaires"] = ppp_total
 total_emission_kgco2eq += ppp_total
 
-# 5. Consommation diesel
-print(f"\n5. CONSOMMATION DIESEL AGRICOLE")
-diesel_ef = DEFAULT_CONSTANTS.calculation_coefficients.transport_diesel_emission_factor_kgco2eq_per_l
-diesel_emission = (feedstock.crop_attributes.diesel_use_l_per_ha * diesel_ef / yield_tfm_per_ha) * feedstock.annual_input_mass_tonnes
-details["diesel"] = diesel_emission
-total_emission_kgco2eq += diesel_emission
-print(f"   Consommation: {feedstock.crop_attributes.diesel_use_l_per_ha} l/ha")
-print(f"   Facteur d'émission: {diesel_ef} kgCO2eq/l")
-print(f"   Émissions: {diesel_emission:.2f} kgCO2eq")
-
-# 6. Consommation électricité
-print(f"\n6. CONSOMMATION ÉLECTRICITÉ AGRICOLE")
-elec_ef = DEFAULT_CONSTANTS.calculation_coefficients.agriculture_electricity_emission_factor_default_kgco2eq_per_kwh
-elec_emission = (feedstock.crop_attributes.electricity_use_kwh_per_ha * elec_ef / yield_tfm_per_ha) * feedstock.annual_input_mass_tonnes
-details["electricite"] = elec_emission
-total_emission_kgco2eq += elec_emission
-print(f"   Consommation: {feedstock.crop_attributes.electricity_use_kwh_per_ha} kWh/ha")
-print(f"   Facteur d'émission: {elec_ef} kgCO2eq/kWh")
-print(f"   Émissions: {elec_emission:.2f} kgCO2eq")
+# 5. Energy consumptions
+print(f"\n5. CONSOMMATIONS ÉNERGÉTIQUES")
+energy_total = 0.0
+for i, ec in enumerate(feedstock.crop_attributes.energy_consumptions or []):
+    ef = _normalize_emission_factor(ec.emission_factor_value, ec.emission_factor_unit)
+    ec_emission = (ec.amount_per_ha * ef / yield_tfm_per_ha) * feedstock.annual_input_mass_tonnes
+    energy_total += ec_emission
+    print(f"   Énergie {i+1} ({ec.energy_type_code}): {ec.amount_per_ha} /ha")
+    print(f"     - Facteur d'émission: {ec.emission_factor_value} {ec.emission_factor_unit}")
+    print(f"     - Émissions: {ec_emission:.2f} kgCO2eq")
+details["energie"] = energy_total
+total_emission_kgco2eq += energy_total
 
 # ===== RÉSUMÉ =====
 print("\n" + "=" * 80)

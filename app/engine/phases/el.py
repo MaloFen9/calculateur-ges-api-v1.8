@@ -10,10 +10,15 @@ from app.engine.formulas import calculate_aggregated_bmp_nm3ch4_per_tfm
 from app.utils.calculation_constants import DEFAULT_CONSTANTS
 
 
+def _resolve_constants(constants=None):
+    """Return the provided constants or fall back to DEFAULT_CONSTANTS."""
+    return constants if constants is not None else DEFAULT_CONSTANTS
+
+
 class ElCalculator:
     """Calculateur pour la phase El (changement d'affectation des terres)"""
-    
-    def calculate(self, input_data: CalculationInputSchema) -> Dict[str, float]:
+
+    def calculate(self, input_data: CalculationInputSchema, constants=None) -> Dict[str, float]:
         """
         Calcule les émissions El (changement d'affectation des terres) en kgCO₂eq (brut)
         et le coefficient El en gCO₂eq/MJ pour chaque feedstock
@@ -24,11 +29,12 @@ class ElCalculator:
                 "by_feedstock": [...]  # Détails par feedstock avec el_kgco2eq et el_coefficient_gco2eq_per_mj
             }
         """
+        c = _resolve_constants(constants)
         total_el_kgco2eq = 0.0
         feedstock_details = []
-        
+
         # Récupérer le LHV depuis site_data (on assimile biométhane à CH₄)
-        lhv_mj_per_m3 = DEFAULT_CONSTANTS.physical.biomethane_lower_heating_value_mj_per_m3
+        lhv_mj_per_m3 = c.physical.biomethane_lower_heating_value_mj_per_m3
         
         # Calculer l'énergie totale réalisée (biométhane injecté × LHV)
         biomethane_injected_m3 = input_data.site_data.biomethane_injected_volume_m3
@@ -68,7 +74,7 @@ class ElCalculator:
             
             # 1. Calculer les émissions El (kgCO₂eq)
             # Formule : surface (ha) × facteur d'émission (kgCO₂eq/ha)
-            grassland_ef = DEFAULT_CONSTANTS.calculation_coefficients.grassland_destruction_ef_kgco2eq_per_ha
+            grassland_ef = c.calculation_coefficients.grassland_destruction_ef_kgco2eq_per_ha
             el_kgco2eq = grassland_area_ha * grassland_ef
             
             # 2. Calculer l'énergie théorique produite en MJ à partir de ce feedstock (pour Sn)
