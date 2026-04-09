@@ -301,8 +301,21 @@ class EpCalculator:
         method_code = storage_data.ch4_emission_method
 
         if method_code == "measured":
+            # Measured method: each phase has its own RMP, check per-phase
+            if not storage_data.digestate_separated:
+                if storage_data.liquid_storage_type_code == "closed_gas_tight":
+                    return 0.0
+            else:
+                liquid_gas_tight = storage_data.liquid_storage_type_code == "closed_gas_tight"
+                solid_gas_tight = storage_data.solid_storage_type_code == "closed_gas_tight"
+                if liquid_gas_tight and solid_gas_tight:
+                    return 0.0
             return self._calculate_digestate_storage_methane_measured(input_data, c)
         elif method_code == "default":
+            # Default method: residual CH4 is ~100% in liquid phase,
+            # so only liquid storage type matters for CH4 emissions
+            if storage_data.liquid_storage_type_code == "closed_gas_tight":
+                return 0.0
             return self._calculate_digestate_storage_methane_default(input_data, c)
         else:
             return 0.0
@@ -346,6 +359,8 @@ class EpCalculator:
 
             rmp_liquid_corrected = rmp_liquid * temperature_factor_liquid
             ch4_liquid_m3 = liquid_digestate_tons * rmp_liquid_corrected
+            if storage_data.liquid_storage_type_code == "closed_gas_tight":
+                ch4_liquid_m3 = 0.0
 
             if storage_data.solid_remaining_methane_potential_nm3_per_ton is None:
                 return 0.0
@@ -359,6 +374,8 @@ class EpCalculator:
 
             rmp_solid_corrected = rmp_solid * temperature_factor_solid
             ch4_solid_m3 = solid_digestate_tons * rmp_solid_corrected
+            if storage_data.solid_storage_type_code == "closed_gas_tight":
+                ch4_solid_m3 = 0.0
 
             total_ch4_m3 = ch4_liquid_m3 + ch4_solid_m3
         else:

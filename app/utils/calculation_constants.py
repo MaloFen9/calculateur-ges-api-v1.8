@@ -502,9 +502,11 @@ class DigestateN2OFactorsConstants:
         """
         code_normalized = _normalize_code(storage_type_code)
         
-        # Si phase solide, utiliser les clés spécifiques
+        # Solid phase: try direct lookup first, then fall back to substring matching
         if is_solid:
-            if "standard" in code_normalized or "open" in code_normalized:
+            if code_normalized in self.n2o_indirect_nh3_ef_by_storage_type:
+                key = code_normalized
+            elif "standard" in code_normalized or "open" in code_normalized:
                 key = "solid_open_standard"
             elif "additives" in code_normalized:
                 key = "solid_open_with_additives"
