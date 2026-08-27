@@ -4,6 +4,9 @@ Test avec 3 intrants : 1 culture, 1 manure, 1 déchet
 Production standard et caractéristiques de site classiques
 """
 import json
+
+import pytest
+
 from app.schemas.calculation_input import (
     CalculationInputSchema,
     CalculationMethodologyReference,
@@ -172,9 +175,9 @@ def create_golden_test_input() -> CalculationInputSchema:
                     emission_factor_value=0.074,
                     emission_factor_unit="kgCO2eq/kWh",
                 ),
-            ]
-            
-            # Pas de stockage carbone ni conversion prairie
+            ],
+
+            # No carbon storage and no grassland conversion
             soil_carbon_delta_kgco2eq_per_tfm=None,
             converted_grassland_area_ha=None
         )
@@ -230,6 +233,214 @@ def create_golden_test_input() -> CalculationInputSchema:
     )
     
     return input_schema
+
+
+# ===========================================================================
+# GOLDEN REFERENCE VALUES
+#
+# Recorded from the engine itself when this module was turned into a real test
+# suite. Until then the module carried a SyntaxError (a comma was missing after
+# the `energy_consumptions=[...]` argument), so it had never executed and no
+# expected value had ever been committed - which also silently disabled
+# test_golden_with_schema_constants.py and test_sensitivity_analysis.py, both of
+# which import create_golden_test_input() from here.
+#
+# These numbers are therefore a snapshot of current engine behaviour, not a
+# hand-computed reference. Any change to them is a change of the GES result for
+# an unchanged input: it must be intentional, justified and reviewed. Never
+# "repair" a failing assertion by editing the expected value.
+# ===========================================================================
+
+# Relative tolerance: the engine is pure float arithmetic with no I/O, so the
+# result is bit-stable on a given platform; 1e-9 only absorbs libm differences.
+REL_TOL = 1e-9
+
+GOLDEN_RED_COEFFICIENTS = {
+    "eec_gco2eq_per_mj": 18.270475488899706,
+    "etd_gco2eq_per_mj": 0.6199016196021726,
+    "ep_gco2eq_per_mj": 34.396659746599134,
+    "el_gco2eq_per_mj": 0.0,
+    "esca_gco2eq_per_mj": -23.814644448093407,
+    "etd_downstream_gco2eq_per_mj": 0.0,
+    "eu_gco2eq_per_mj": 0.0,
+    "eccr_gco2eq_per_mj": 0.0,
+    "eccs_gco2eq_per_mj": 0.0,
+    "total_gco2eq_per_mj": 29.472392407007604,
+}
+
+GOLDEN_PROCESS_DETAIL = {
+    "electricity_consumption_from_grid": 0.19037015160667262,
+    "heat_consumption_from_external_sources": 0.0,
+    "biogas_processing": 1.6229413407821234,
+    "biogas_selfconsumption": 0.3171335736832398,
+    "digestate_storage_methane": 19.680458900734944,
+    "digestate_storage_n2o": 8.52840242783685,
+    "biogas_upgrading": 4.0573533519553076,
+    "total": 34.396659746599134,
+}
+
+# One entry per feedstock, in input order: maize (crop), cattle manure, waste.
+GOLDEN_FEEDSTOCK_COEFFICIENTS = [
+    {
+        "sn": 0.6100117939981653,
+        "e_ec_n": 29.951020076432584,
+        "e_td_feedstock_n": 0.5443995618211039,
+        "e_l_n": 0.0,
+        "e_sca_n": 0.0,
+    },
+    {
+        "sn": 0.1761237059363124,
+        "e_ec_n": 0.0,
+        "e_td_feedstock_n": 0.3771101131364939,
+        "e_l_n": 0.0,
+        "e_sca_n": -135.21544031503035,
+    },
+    {
+        "sn": 0.21386450006552224,
+        "e_ec_n": 0.0,
+        "e_td_feedstock_n": 1.0352042321393948,
+        "e_l_n": 0.0,
+        "e_sca_n": 0.0,
+    },
+]
+
+GOLDEN_RESULT_GCO2EQ_PER_MJ = 29.4723924070076
+GOLDEN_TOTAL_EMISSIONS_KGCO2EQ = 572820.1137919665
+GOLDEN_GHG_REDUCTION_HEATING_PERCENT = 63.1595094912405
+GOLDEN_TOTAL_BIOMETHANE_CAPACITY_M3 = 542900.0
+GOLDEN_TOTAL_ENERGY_CAPACITY_MJ = 19435820.0
+
+
+@pytest.fixture(scope="module")
+def golden_result():
+    """
+    Run the golden scenario once for the whole module.
+
+    Returns:
+        CalculationOutputSchema produced by the engine without a DB session
+    """
+    calculator = GHGECalculator(db_session=None)
+    return calculator.calculate(create_golden_test_input())
+
+
+def _assert_close(actual: float, expected: float, label: str) -> None:
+    """
+    Assert two floats match within REL_TOL, with a readable failure message.
+
+    Args:
+        actual: Value produced by the engine
+        expected: Golden reference value
+        label: Field name used in the failure message
+    """
+    __tracebackhide__ = True
+    assert actual == pytest.approx(expected, rel=REL_TOL, abs=1e-12), (
+        f"{label}: expected {expected!r}, got {actual!r}"
+    )
+
+
+def test_golden_red_coefficients(golden_result):
+    """Every RED III coefficient of the golden scenario is unchanged."""
+    for name, expected in GOLDEN_RED_COEFFICIENTS.items():
+        _assert_close(getattr(golden_result.red_coefficients, name), expected, name)
+
+
+def test_golden_result_and_totals(golden_result):
+    """Final score, absolute emissions and heat GHG saving are unchanged."""
+    _assert_close(
+        golden_result.result_gco2eq_per_mj,
+        GOLDEN_RESULT_GCO2EQ_PER_MJ,
+        "result_gco2eq_per_mj",
+    )
+    _assert_close(
+        golden_result.total_emissions_kgco2eq,
+        GOLDEN_TOTAL_EMISSIONS_KGCO2EQ,
+        "total_emissions_kgco2eq",
+    )
+    _assert_close(
+        golden_result.ghg_reduction_heating_percent,
+        GOLDEN_GHG_REDUCTION_HEATING_PERCENT,
+        "ghg_reduction_heating_percent",
+    )
+
+
+def test_golden_total_equals_sum_of_postes(golden_result):
+    """The RED total is the algebraic sum of the nine coefficients."""
+    coefficients = golden_result.red_coefficients
+    expected_total = sum(
+        getattr(coefficients, name)
+        for name in GOLDEN_RED_COEFFICIENTS
+        if name != "total_gco2eq_per_mj"
+    )
+    _assert_close(
+        coefficients.total_gco2eq_per_mj, expected_total, "total_gco2eq_per_mj"
+    )
+
+
+def test_golden_process_detail(golden_result):
+    """Each Ep sub-poste of the golden scenario is unchanged."""
+    process_detail = golden_result.postes.process_detail
+    for name, expected in GOLDEN_PROCESS_DETAIL.items():
+        _assert_close(getattr(process_detail, name), expected, f"process_detail.{name}")
+
+
+def test_golden_process_detail_sums_to_ep(golden_result):
+    """The Ep total equals the sum of its sub-postes and the global Ep."""
+    process_detail = golden_result.postes.process_detail
+    expected_total = sum(
+        value for name, value in GOLDEN_PROCESS_DETAIL.items() if name != "total"
+    )
+    _assert_close(process_detail.total, expected_total, "process_detail.total")
+    _assert_close(
+        golden_result.red_coefficients.ep_gco2eq_per_mj,
+        process_detail.total,
+        "ep_gco2eq_per_mj vs process_detail.total",
+    )
+
+
+def test_golden_feedstock_coefficients(golden_result):
+    """Per-feedstock energy share and coefficients are unchanged."""
+    actual = golden_result.red_coefficients.feedstock_coefficients
+    assert len(actual) == len(GOLDEN_FEEDSTOCK_COEFFICIENTS)
+    for index, (coefficients, expected) in enumerate(
+        zip(actual, GOLDEN_FEEDSTOCK_COEFFICIENTS)
+    ):
+        for name, expected_value in expected.items():
+            _assert_close(
+                getattr(coefficients, name), expected_value, f"feedstock[{index}].{name}"
+            )
+
+
+def test_golden_feedstock_energy_shares_sum_to_one(golden_result):
+    """The Sn energy shares of the three feedstocks add up to 1."""
+    shares = [
+        coefficients.sn
+        for coefficients in golden_result.red_coefficients.feedstock_coefficients
+    ]
+    _assert_close(sum(shares), 1.0, "sum(sn)")
+
+
+def test_golden_capacity_indicators(golden_result):
+    """Biomethane and energy capacities of the golden scenario are unchanged."""
+    indicators = golden_result.capacity_indicators
+    _assert_close(
+        indicators.total_biomethane_capacity_m3,
+        GOLDEN_TOTAL_BIOMETHANE_CAPACITY_M3,
+        "total_biomethane_capacity_m3",
+    )
+    _assert_close(
+        indicators.total_energy_capacity_mj,
+        GOLDEN_TOTAL_ENERGY_CAPACITY_MJ,
+        "total_energy_capacity_mj",
+    )
+
+
+def test_golden_input_is_serializable():
+    """The golden input round-trips through JSON, as the API contract requires."""
+    input_data = create_golden_test_input()
+    payload = json.dumps(input_data.model_dump(mode="json", exclude_none=True))
+    reloaded = CalculationInputSchema.model_validate(json.loads(payload))
+    assert len(reloaded.feedstock_data) == 3
+    assert reloaded.site_data.biomethane_injected_volume_m3 == 542900.0
 
 
 def run_golden_test():

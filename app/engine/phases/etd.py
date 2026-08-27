@@ -62,15 +62,27 @@ class EtdCalculator:
         # Calculer les émissions pour chaque feedstock
         for idx, feedstock in enumerate(input_data.feedstock_data):
             # 1. Calculer les émissions de transport (kgCO₂eq)
-            etd_kgco2eq = calculate_feedstock_transport_emission_kgco2eq(
-                quantity_tons=feedstock.quantity_tons,
-                distance_km=feedstock.transport_distance_km,
-                diesel_consumption_loaded_l_per_km=transport_factors["diesel_consumption_loaded_l_per_km"],
-                diesel_consumption_empty_l_per_km=transport_factors["diesel_consumption_empty_l_per_km"],
-                truck_payload_tons=transport_factors["truck_payload_tons"],
-                diesel_emission_factor_kgco2eq_per_l=transport_factors["diesel_emission_factor_kgco2eq_per_l"]
+            # A trader can contractually supply its own Etd per tonne. When it
+            # does, it REPLACES the distance-based truck model; the schema
+            # forbids supplying both a non-zero distance and an intensity, so
+            # this branch is never a silent preference between two inputs.
+            direct_etd_intensity = getattr(
+                feedstock, "transport_intensity_kgco2eq_per_tfm", None
             )
-            
+            if direct_etd_intensity is not None:
+                etd_source = "direct_intensity"
+                etd_kgco2eq = direct_etd_intensity * feedstock.quantity_tons
+            else:
+                etd_source = "distance_model"
+                etd_kgco2eq = calculate_feedstock_transport_emission_kgco2eq(
+                    quantity_tons=feedstock.quantity_tons,
+                    distance_km=feedstock.transport_distance_km,
+                    diesel_consumption_loaded_l_per_km=transport_factors["diesel_consumption_loaded_l_per_km"],
+                    diesel_consumption_empty_l_per_km=transport_factors["diesel_consumption_empty_l_per_km"],
+                    truck_payload_tons=transport_factors["truck_payload_tons"],
+                    diesel_emission_factor_kgco2eq_per_l=transport_factors["diesel_emission_factor_kgco2eq_per_l"]
+                )
+
             # 2. Calculer l'énergie théorique produite en MJ à partir de ce feedstock (pour Sn)
             energy_theoretical_mj = feedstock_theoretical_energies[idx]
             
@@ -100,6 +112,7 @@ class EtdCalculator:
                 "etd_kgco2eq": etd_kgco2eq,
                 "etd_coefficient_gco2eq_per_mj": etd_coefficient_gco2eq_per_mj,
                 "energy_produced_mj": energy_theoretical_mj,  # Conserver l'énergie théorique pour référence
+                "etd_source": etd_source,
             })
         
         return {

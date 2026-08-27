@@ -106,22 +106,61 @@ def calculate_crop_emission_from_activity_data(
         return 0.0
 
     total_emission_kgco2eq = 0.0
-    
-    # Calculer le rendement en tFM/ha pour convertir les valeurs par ha
-    # Si pas de rendement, on ne peut pas convertir les valeurs par ha
-    if crop_attrs.crop_yield_tdm_per_ha is None or crop_attrs.crop_yield_tdm_per_ha <= 0:
-        # Si pas de rendement, on ne peut pas calculer correctement
-        # Retourner 0 ou utiliser une valeur par défaut selon les besoins
-        # Pour l'instant, on retourne 0 et on laisse l'utilisateur renseigner une valeur directe
+
+    # ------------------------------------------------------------------
+    # ITK normalisation divisor, in tFM per ITK reference unit.
+    #
+    # Every contributor below is computed "per ITK reference unit" and then
+    # divided by this single divisor to become "per tonne of fresh matter".
+    # Two reference units exist:
+    #
+    #   itk_basis = "per_hectare"  (default, developer path)
+    #       divisor = crop_yield_tdm_per_ha / dry_matter_fraction
+    #               = tonnes of FRESH matter harvested per hectare
+    #
+    #   itk_basis = "per_tonne_dm" (monthly operator path)
+    #       divisor = 1 / dry_matter_fraction
+    #               = tonnes of FRESH matter per tonne of DRY matter
+    #
+    # Algebraic identity that makes the two forms interchangeable, written out
+    # because the whole per-tonne rewrite rests on it:
+    #
+    #   intensity_per_tfm = intensity_per_ha / (yield_tdm_per_ha / dm)
+    #                     = (intensity_per_ha / yield_tdm_per_ha) * dm
+    #                     = intensity_per_tdm * dm
+    #                     = intensity_per_tdm / (1 / dm)
+    #
+    # so feeding intensities already expressed per tonne of dry matter through
+    # the divisor 1/dm yields exactly the same number as feeding per-hectare
+    # intensities through yield/dm. Every contributor is homogeneous of degree
+    # one in the ITK amounts -- including the field N2O term, which is linear
+    # in the nitrogen amount before being divided by the same divisor -- so the
+    # identity holds on the total, not just contributor by contributor.
+    # `test_golden_eec_per_hectare_itk_equals_the_algebraic_per_tonne_form`
+    # pins it as an executable proof.
+    #
+    # The explicit basis is preferred over the equivalent trick of declaring
+    # crop_yield_tdm_per_ha = 1.0 with per-tonne amounts: both produce the same
+    # float, but the snapshot of a certified calculation must not contain a
+    # yield of 1.0 tDM/ha for a maize silage. An auditor reads that as a data
+    # entry error, and the credibility of the document goes with it.
+    # ------------------------------------------------------------------
+    if feedstock.dry_matter_fraction <= 0:
         return 0.0
-    
-    # Convertir le rendement de tDM/ha vers tFM/ha
-    # Approximatif : on suppose que dry_matter_rate est représentatif
-    yield_tfm_per_ha = crop_attrs.crop_yield_tdm_per_ha / feedstock.dry_matter_fraction if feedstock.dry_matter_fraction > 0 else 0.0
-    
+
+    if crop_attrs.itk_basis == "per_tonne_dm":
+        yield_tfm_per_ha = 1.0 / feedstock.dry_matter_fraction
+    else:
+        # Si pas de rendement, on ne peut pas convertir les valeurs par ha
+        if crop_attrs.crop_yield_tdm_per_ha is None or crop_attrs.crop_yield_tdm_per_ha <= 0:
+            return 0.0
+        # Convertir le rendement de tDM/ha vers tFM/ha
+        yield_tfm_per_ha = crop_attrs.crop_yield_tdm_per_ha / feedstock.dry_matter_fraction
+
     if yield_tfm_per_ha <= 0:
         return 0.0
-    
+
+
     # Récupérer le GWP depuis la méthodologie
     if input_data and hasattr(input_data, 'methodology') and input_data.methodology:
         gwp_method = input_data.methodology.gwp_method

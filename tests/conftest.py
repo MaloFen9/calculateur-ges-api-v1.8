@@ -2,6 +2,15 @@
 Fixtures communes pour tous les tests
 """
 import pytest
+
+# MUST come first: backend/app and backend/calculateur/app are two namespace
+# package roots sharing the name `app`. When the suite runs from backend/
+# (pytest.ini sets pythonpath = .), only backend/app is importable until
+# calculator_loader extends app.__path__ with the calculator directories.
+# Without this import, `app.engine` and `app.schemas.calculation_input` below
+# raise ModuleNotFoundError.
+import app.calculator_loader  # noqa: F401
+
 from app.schemas.calculation_input import (
     CalculationInputSchema,
     CalculationMethodologyReference,

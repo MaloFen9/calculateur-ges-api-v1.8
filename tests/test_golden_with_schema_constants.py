@@ -5,6 +5,9 @@ du CalculationInputSchema produit exactement les mêmes résultats que le fallba
 sur DEFAULT_CONSTANTS.
 """
 import math
+
+import pytest
+
 from app.schemas.calculation_input import CalculationInputSchema
 from app.engine.ghg_calculator import GHGECalculator
 from app.utils.calculation_constants import (
@@ -19,7 +22,11 @@ from app.utils.calculation_constants import (
     PhytosanitaryProductEmissionFactorsConstants,
     N2OCultivationFactorsConstants,
 )
-from tests.test_golden import create_golden_test_input
+
+# Sibling module, imported by plain name: calculateur/tests/ has no __init__.py,
+# so pytest puts that directory on sys.path (rootdir-relative "tests." would
+# resolve to backend/tests/, a different package).
+from test_golden import create_golden_test_input
 
 
 def build_constants_from_values() -> CalculationConstants:
@@ -43,15 +50,24 @@ def build_constants_from_values() -> CalculationConstants:
     )
 
 
-def compare_results(result_fallback, result_injected) -> bool:
-    """Compare deux résultats de calcul et affiche les différences."""
-    all_ok = True
+def collect_differences(result_fallback, result_injected) -> list:
+    """
+    List every field where two calculation results differ.
+
+    Args:
+        result_fallback: Result computed with the DEFAULT_CONSTANTS fallback
+        result_injected: Result computed with constants injected via the schema
+
+    Returns:
+        List of human-readable difference descriptions, empty when identical
+    """
+    differences = []
 
     def compare_float(name, v1, v2, tol=1e-10):
-        nonlocal all_ok
         if not math.isclose(v1, v2, rel_tol=tol, abs_tol=1e-15):
-            print(f"  DIFF {name}: fallback={v1}, injected={v2}, delta={abs(v1-v2)}")
-            all_ok = False
+            differences.append(
+                f"{name}: fallback={v1}, injected={v2}, delta={abs(v1 - v2)}"
+            )
 
     # Coefficients RED globaux
     r1 = result_fallback.red_coefficients
@@ -83,7 +99,134 @@ def compare_results(result_fallback, result_injected) -> bool:
     compare_float("capacity.total_biomethane_capacity_m3", ci1.total_biomethane_capacity_m3, ci2.total_biomethane_capacity_m3)
     compare_float("capacity.total_energy_capacity_mj", ci1.total_energy_capacity_mj, ci2.total_energy_capacity_mj)
 
-    return all_ok
+    return differences
+
+
+def compare_results(result_fallback, result_injected) -> bool:
+    """
+    Print the differences between two results and tell whether they match.
+
+    Kept for the __main__ reporting path below; the assertions live in the
+    test_* functions.
+
+    Args:
+        result_fallback: Result computed with the DEFAULT_CONSTANTS fallback
+        result_injected: Result computed with constants injected via the schema
+
+    Returns:
+        True when the two results are identical
+    """
+    differences = collect_differences(result_fallback, result_injected)
+    for difference in differences:
+        print(f"  DIFF {difference}")
+    return not differences
+
+
+# ===========================================================================
+# TESTS
+# ===========================================================================
+
+
+@pytest.fixture(scope="module")
+def calculator():
+    """
+    Build a calculator without DB session, shared by the module's tests.
+
+    Returns:
+        GHGECalculator instance
+    """
+    return GHGECalculator(db_session=None)
+
+
+@pytest.fixture(scope="module")
+def fallback_result(calculator):
+    """
+    Golden scenario computed with the DEFAULT_CONSTANTS fallback.
+
+    Returns:
+        CalculationOutputSchema of the reference run
+    """
+    return calculator.calculate(create_golden_test_input())
+
+
+@pytest.fixture(scope="module")
+def injected_result(calculator):
+    """
+    Golden scenario computed with explicit constants injected via the schema.
+
+    Returns:
+        CalculationOutputSchema of the run with `constants=...` set
+    """
+    base_input = create_golden_test_input()
+    input_with_constants = CalculationInputSchema(
+        methodology=base_input.methodology,
+        site_data=base_input.site_data,
+        feedstock_data=base_input.feedstock_data,
+        constants=build_constants_from_values(),
+    )
+    return calculator.calculate(input_with_constants)
+
+
+def test_constants_are_carried_by_the_schema():
+    """The `constants` field keeps the exact object it was given."""
+    explicit_constants = build_constants_from_values()
+    base_input = create_golden_test_input()
+    input_with_constants = CalculationInputSchema(
+        methodology=base_input.methodology,
+        site_data=base_input.site_data,
+        feedstock_data=base_input.feedstock_data,
+        constants=explicit_constants,
+    )
+    assert input_with_constants.constants is explicit_constants
+
+
+def test_injected_constants_match_the_fallback(fallback_result, injected_result):
+    """
+    Injecting the default constants explicitly changes nothing.
+
+    This is the guarantee the web app relies on: constants loaded from the DB
+    after the initial seed must reproduce the engine's hardcoded defaults.
+    """
+    differences = collect_differences(fallback_result, injected_result)
+    assert differences == []
+
+
+def test_modified_gwp_changes_the_result(calculator, fallback_result):
+    """Overriding the AR6 CH4 GWP (27 -> 28) moves the total, proving injection."""
+    explicit_constants = build_constants_from_values()
+    modified_constants = CalculationConstants(
+        physical=explicit_constants.physical,
+        gwp=GWPConstants(
+            ar4_100_ch4=25.0,
+            ar4_100_n2o=298.0,
+            ar5_100_ch4=28.0,
+            ar5_100_n2o=265.0,
+            ar6_100_ch4=28.0,  # overridden: 28 instead of 27
+            ar6_100_n2o=273.0,
+        ),
+        default_values=explicit_constants.default_values,
+        calculation_coefficients=explicit_constants.calculation_coefficients,
+        digestate_n2o_factors=explicit_constants.digestate_n2o_factors,
+        seeds_emission_factors=explicit_constants.seeds_emission_factors,
+        synthetic_fertilizer_emission_factors=explicit_constants.synthetic_fertilizer_emission_factors,
+        phytosanitary_product_emission_factors=explicit_constants.phytosanitary_product_emission_factors,
+        n2o_cultivation_factors=explicit_constants.n2o_cultivation_factors,
+    )
+
+    base_input = create_golden_test_input()
+    result_modified = calculator.calculate(
+        CalculationInputSchema(
+            methodology=base_input.methodology,
+            site_data=base_input.site_data,
+            feedstock_data=base_input.feedstock_data,
+            constants=modified_constants,
+        )
+    )
+
+    assert (
+        result_modified.red_coefficients.total_gco2eq_per_mj
+        != fallback_result.red_coefficients.total_gco2eq_per_mj
+    )
 
 
 def run_golden_test_with_schema_constants():

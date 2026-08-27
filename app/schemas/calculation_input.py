@@ -97,10 +97,30 @@ class CropAttributes(BaseModel):
     
     # Type de culture
     crop_type: str = Field(..., description="Type de culture (ex: 'maize', 'wheat', 'sunflower')")
-    
+
+    # Unit basis of every ITK intensity carried by this object.
+    itk_basis: Literal["per_hectare", "per_tonne_dm"] = Field(
+        "per_hectare",
+        description=(
+            "Unit basis of every ITK intensity in this object. 'per_hectare' "
+            "(default, developer path): amounts are per hectare and are "
+            "normalised internally by the observed yield. 'per_tonne_dm' "
+            "(monthly operator path): amounts are already per tonne of dry "
+            "matter because the yield was consumed upstream, at cultivation "
+            "couple level, so crop_yield_tdm_per_ha MUST NOT be supplied."
+        ),
+    )
+
     # Rendement
-    crop_yield_tdm_per_ha: float = Field(..., gt=0, description="Rendement (tMS/ha, tDM/ha)")
-    
+    crop_yield_tdm_per_ha: Optional[float] = Field(
+        None,
+        gt=0,
+        description=(
+            "Rendement (tMS/ha, tDM/ha). Requis lorsque itk_basis='per_hectare', "
+            "interdit lorsque itk_basis='per_tonne_dm'."
+        ),
+    )
+
     # Semences
     seeds: Optional[SeedsInput] = Field(
         None,
@@ -145,6 +165,35 @@ class CropAttributes(BaseModel):
         ge=0,
         description="Surface de prairies permanentes retournées (ha)"
     )
+
+    @model_validator(mode="after")
+    def validate_itk_basis(self):
+        """
+        Enforce the coupling between the ITK unit basis and the yield.
+
+        'per_hectare' amounts are meaningless without the yield that
+        normalises them; 'per_tonne_dm' amounts have already consumed it, and
+        supplying a yield alongside them would be applied twice.
+
+        Returns:
+            The validated CropAttributes
+
+        Raises:
+            ValueError: If crop_yield_tdm_per_ha is missing under
+                'per_hectare', or supplied under 'per_tonne_dm'
+        """
+        if self.itk_basis == "per_hectare" and self.crop_yield_tdm_per_ha is None:
+            raise ValueError(
+                "crop_yield_tdm_per_ha est requis lorsque itk_basis='per_hectare' "
+                "(les intensités ITK sont exprimées par hectare)"
+            )
+        if self.itk_basis == "per_tonne_dm" and self.crop_yield_tdm_per_ha is not None:
+            raise ValueError(
+                "crop_yield_tdm_per_ha ne doit pas être renseigné lorsque "
+                "itk_basis='per_tonne_dm' : le rendement a déjà été consommé en "
+                "amont, l'appliquer une seconde fois fausserait l'Eec"
+            )
+        return self
 
 
 class BiogasProcessingData(BaseModel):
@@ -431,7 +480,44 @@ class FeedstockData(BaseModel):
         ge=0,
         description="Émissions amont de production de la matière (kgCO₂eq/tFM), pour les non-cultures"
     )
-    
+
+    # -- Directly supplied intensities -------------------------------------
+    # Each of these replaces the phase's derived computation when it is
+    # supplied, and changes nothing when it is None. They exist because a
+    # trader can contractually supply an Etd / El / Esca per tonne, and
+    # because the operator path aggregates those intensities over a rolling
+    # stock window before the calculator ever sees them.
+    transport_intensity_kgco2eq_per_tfm: Optional[float] = Field(
+        None,
+        ge=0,
+        description=(
+            "Directly supplied upstream transport intensity (kgCO2eq/tFM), used "
+            "instead of the distance-based truck model. Mutually exclusive with "
+            "a non-zero transport_distance_km."
+        ),
+    )
+    land_use_change_intensity_kgco2eq_per_tfm: Optional[float] = Field(
+        None,
+        ge=0,
+        description=(
+            "Directly supplied land use change intensity (kgCO2eq/tFM), already "
+            "amortised upstream over the RED III period. Mutually exclusive with "
+            "crop_attributes.converted_grassland_area_ha, which is an absolute "
+            "non-amortised area and cannot be charged to a single month."
+        ),
+    )
+    soil_carbon_intensity_kgco2eq_per_tfm: Optional[float] = Field(
+        None,
+        description=(
+            "Directly supplied Esca intensity (kgCO2eq/tFM). Sign convention "
+            "(client decision D-2, RED III Annex V part C): NEGATIVE = carbon "
+            "credit (sequestration), POSITIVE = net emission (soil carbon loss). "
+            "The sign is transmitted as given, never coerced. Applies to crops "
+            "and non-crops alike. Mutually exclusive with "
+            "crop_attributes.soil_carbon_delta_kgco2eq_per_tfm."
+        ),
+    )
+
     crop_attributes: Optional[CropAttributes] = Field(
         None,
         description="Attributs spécifiques aux cultures (ITK, fertilisation, stockage carbone, etc.)"
@@ -439,11 +525,66 @@ class FeedstockData(BaseModel):
 
     @model_validator(mode="after")
     def validate_feedstock(self):
-        # Cohérence is_crop / crop_attributes
+        """
+        Enforce the feedstock invariants the engine phases rely on.
+
+        Returns:
+            The validated FeedstockData
+
+        Raises:
+            ValueError: If is_crop and crop_attributes disagree with no default
+                Eec fallback, or if a directly supplied intensity collides with
+                the derived input it replaces
+        """
+        # Cohérence is_crop / crop_attributes.
+        # A crop with no validated cultivation couple has no ITK to send; it
+        # must then carry a RED III default Eec restated per tonne, which is
+        # exactly what upstream_emission_intensity_kgco2eq_per_tfm is, and
+        # which eec.py already consumes when crop_attributes is None.
+        # is_crop stays True: it drives the PoS labels and low_iluc_risk.
         if self.is_crop and self.crop_attributes is None:
-            raise ValueError("crop_attributes est requis lorsque is_crop=True (intrant de type culture)")
+            if self.upstream_emission_intensity_kgco2eq_per_tfm is None:
+                raise ValueError(
+                    "crop_attributes est requis lorsque is_crop=True (intrant de "
+                    "type culture), sauf si upstream_emission_intensity_kgco2eq_per_tfm "
+                    "est fourni comme valeur Eec par défaut RED III (aucun couple "
+                    "de culture validé)"
+                )
         if not self.is_crop and self.crop_attributes is not None:
             raise ValueError("crop_attributes ne doit pas être renseigné lorsque is_crop=False (intrant non culture)")
+
+        # Directly supplied Etd replaces the truck model; supplying both a
+        # distance and an intensity leaves the choice ambiguous.
+        if (
+            self.transport_intensity_kgco2eq_per_tfm is not None
+            and self.transport_distance_km > 0
+        ):
+            raise ValueError(
+                "transport_intensity_kgco2eq_per_tfm et transport_distance_km > 0 "
+                "sont mutuellement exclusifs : l'Etd est soit fourni directement, "
+                "soit dérivé de la distance, jamais les deux"
+            )
+
+        if self.crop_attributes is not None:
+            if (
+                self.land_use_change_intensity_kgco2eq_per_tfm is not None
+                and self.crop_attributes.converted_grassland_area_ha
+            ):
+                raise ValueError(
+                    "land_use_change_intensity_kgco2eq_per_tfm et "
+                    "crop_attributes.converted_grassland_area_ha sont mutuellement "
+                    "exclusifs : l'El est soit fourni comme intensité amortie, soit "
+                    "dérivé d'une surface retournée"
+                )
+            if (
+                self.soil_carbon_intensity_kgco2eq_per_tfm is not None
+                and self.crop_attributes.soil_carbon_delta_kgco2eq_per_tfm is not None
+            ):
+                raise ValueError(
+                    "soil_carbon_intensity_kgco2eq_per_tfm et "
+                    "crop_attributes.soil_carbon_delta_kgco2eq_per_tfm sont "
+                    "mutuellement exclusifs : une seule source d'Esca par intrant"
+                )
         return self
 
 

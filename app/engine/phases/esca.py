@@ -7,7 +7,32 @@ Se décompose en deux parties :
 2. Partie effluents d'élevage : carbone évité par meilleure gestion des effluents
 
 Toutes les émissions sont calculées en brut (kgCO₂eq) et normalisées à la fin par MJ.
-Les valeurs sont négatives car ce sont des crédits carbone (réduction d'émissions).
+
+SIGN CONVENTION -- CLIENT DECISION D-2, BINDING
+================================================
+**A NEGATIVE Esca IS A CARBON CREDIT (soil carbon SEQUESTRATION).
+A POSITIVE Esca IS A NET EMISSION (soil carbon LOSS.)**
+
+Regulatory reference: Directive (EU) 2018/2001 (RED II) as amended by
+Directive (EU) 2023/2413 (RED III), **Annex V, part C, point 1**:
+
+    E = eec + el + ep + etd + eu - esca - eccs - eccr
+
+The three saving terms are SUBTRACTED. This engine instead carries them already
+signed and ADDS the nine coefficients, so a saving is a negative number. The
+convention is therefore identical for ``e_sca``, ``e_ccs`` and ``e_ccr``, and
+the latter two are already produced negative by ``eccr_eccs.py``.
+
+**The value supplied by the caller is transmitted with its sign untouched.**
+
+History, because the correction moved a golden and must stay explainable: this
+module used to coerce every positive ``soil_carbon_delta_kgco2eq_per_tfm`` to
+its opposite, twice (once in the accumulation loop, once in the per-source
+detail block). A user declaring a soil carbon LOSS of +30 kgCO2eq/tFM received
+a CREDIT of -30 instead, and the loss case was simply unrepresentable. The two
+coercions are removed under D-2. The effluent branch is unaffected: its credit
+is a computed quantity, not a user input, and it is negated at the point of
+computation on purpose.
 """
 from typing import Dict
 from app.schemas.calculation_input import CalculationInputSchema
@@ -20,6 +45,38 @@ def _resolve_constants(constants=None):
     return constants if constants is not None else DEFAULT_CONSTANTS
 
 
+def _resolve_soil_carbon_delta_kgco2eq_per_tfm(feedstock):
+    """
+    Read the soil carbon variation of a feedstock, whatever carries it.
+
+    Two sources exist and the schema makes them mutually exclusive:
+    ``soil_carbon_intensity_kgco2eq_per_tfm`` at feedstock level, available to
+    crops and non-crops alike, and
+    ``crop_attributes.soil_carbon_delta_kgco2eq_per_tfm``, the developer path's
+    crop ITK field. The feedstock-level field wins when both somehow reach
+    here.
+
+    The sign is NOT touched (decision D-2): negative is a sequestration credit,
+    positive is a soil carbon loss, i.e. a net emission.
+
+    Args:
+        feedstock: FeedstockData being evaluated
+
+    Returns:
+        Signed intensity in kgCO2eq per tonne of fresh matter, or 0.0 when the
+        feedstock declares none
+    """
+    direct = getattr(feedstock, "soil_carbon_intensity_kgco2eq_per_tfm", None)
+    if direct is not None:
+        return direct
+    crop_attributes = feedstock.crop_attributes
+    if crop_attributes is not None:
+        delta = crop_attributes.soil_carbon_delta_kgco2eq_per_tfm
+        if delta is not None:
+            return delta
+    return 0.0
+
+
 class EscaCalculator:
     """Calculateur pour la phase Esca (amélioration des pratiques agricoles)"""
 
@@ -30,7 +87,8 @@ class EscaCalculator:
         
         Returns:
             {
-                "total_kgco2eq": float,  # Total Esca (kgCO₂eq, négatif car crédit)
+                # Signed, D-2: negative = carbon credit, positive = net emission
+                "total_kgco2eq": float,
                 "by_feedstock": [...]  # Détails par feedstock avec esca_kgco2eq et esca_coefficient_gco2eq_per_mj
             }
         """
@@ -65,20 +123,19 @@ class EscaCalculator:
         # 2) Calculer les émissions évitées et les coefficients unitaires par feedstock
         for idx, feedstock in enumerate(input_data.feedstock_data):
             esca_kgco2eq = 0.0
-            
-            # PARTIE 1 : Crédits carbone pour les cultures (soil_carbon_storage)
-            if feedstock.crop_attributes and feedstock.crop_attributes.soil_carbon_delta_kgco2eq_per_tfm:
-                # soil_carbon_delta_kgco2eq_per_tfm peut être positif ou négatif selon l'utilisateur
-                # On s'assure qu'il est négatif (crédit = réduction d'émissions)
-                delta_value = feedstock.crop_attributes.soil_carbon_delta_kgco2eq_per_tfm
-                # Si positif, on le rend négatif (crédit carbone)
-                if delta_value > 0:
-                    delta_value = -delta_value
-                
-                # Multiplier par la quantité pour obtenir le crédit total (négatif)
+
+            # PARTIE 1 : variation de stock de carbone du sol
+            # Two sources, mutually exclusive at the schema level: the
+            # feedstock-level intensity, which any material may carry
+            # (including a non-crop, which has no crop_attributes at all), and
+            # the crop ITK field of the developer path.
+            # D-2: the sign is transmitted as supplied. Negative = credit,
+            # positive = net emission.
+            delta_value = _resolve_soil_carbon_delta_kgco2eq_per_tfm(feedstock)
+            if delta_value:
                 crop_carbon_credit = feedstock.quantity_tons * delta_value
                 esca_kgco2eq += crop_carbon_credit
-            
+
             # PARTIE 2 : Crédits carbone pour les effluents d'élevage
             if self._is_effluent_feedstock(feedstock):
                 # Calcul : quantité (tFM) × %MS × %MO × 771 kgCO₂eq/tOM
@@ -121,13 +178,13 @@ class EscaCalculator:
             # Détails par source
             crop_credit = 0.0
             effluent_credit = 0.0
-            if feedstock.crop_attributes and feedstock.crop_attributes.soil_carbon_delta_kgco2eq_per_tfm:
-                delta_value = feedstock.crop_attributes.soil_carbon_delta_kgco2eq_per_tfm
-                # Si positif, on le rend négatif (crédit carbone)
-                if delta_value > 0:
-                    delta_value = -delta_value
-                crop_credit = feedstock.quantity_tons * delta_value
-                
+            # Same resolution and the same D-2 sign passthrough as above; the
+            # second occurrence of the removed flip lived here.
+            detail_delta_value = _resolve_soil_carbon_delta_kgco2eq_per_tfm(feedstock)
+            if detail_delta_value:
+                crop_credit = feedstock.quantity_tons * detail_delta_value
+
+
             if self._is_effluent_feedstock(feedstock):
                 quantity_organic_matter_tons = (
                     feedstock.quantity_tons *

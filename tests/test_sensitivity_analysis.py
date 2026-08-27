@@ -13,8 +13,15 @@ import itertools
 from dataclasses import dataclass
 from typing import List, Tuple
 
+import pytest
+
 from app.schemas.calculation_input import CalculationInputSchema
 from app.engine.ghg_calculator import GHGECalculator
+
+# Sibling module, imported by plain name: calculateur/tests/ has no __init__.py,
+# so pytest puts that directory on sys.path (rootdir-relative "tests." would
+# resolve to backend/tests/, a different package).
+from test_golden import create_golden_test_input
 
 try:
     import matplotlib.pyplot as plt
@@ -59,7 +66,12 @@ def build_scenario_configs() -> List[ScenarioConfig]:
 
 
 def create_base_input() -> CalculationInputSchema:
-    from tests.test_golden import create_golden_test_input
+    """
+    Build the unperturbed golden scenario the 16 variants are derived from.
+
+    Returns:
+        CalculationInputSchema of the golden scenario
+    """
     return create_golden_test_input()
 
 
@@ -298,6 +310,130 @@ def run_and_report():
         plot_sensitivity_chart(labels, decompositions)
     
     return labels, decompositions, results
+
+
+# ===========================================================================
+# GOLDEN REFERENCE VALUES
+#
+# Recorded from the engine itself when this module was turned into a real test
+# suite. It had never executed before: it imports create_golden_test_input()
+# from test_golden.py, which carried a SyntaxError, so the whole 16-scenario
+# analysis was dead code that only produced a chart when run by hand.
+#
+# These totals are a snapshot of current engine behaviour, not a hand-computed
+# reference. Never "repair" a failing assertion by editing an expected value:
+# a change here means the GES score of an unchanged input has moved.
+# ===========================================================================
+
+# Loose relative tolerance: these are second-order results (16 chained runs),
+# 1e-9 is still far below any physically meaningful difference.
+REL_TOL = 1e-9
+
+# Sum of the 9 postes vs the reported total: the engine rounds the published
+# total, so the residual is compared with the tolerance the analysis itself uses.
+DECOMPOSITION_ABS_TOL = 0.01
+
+GOLDEN_SCENARIO_TOTALS = {
+    "B-5% E-20% L0.3% ADEME R1%": 16.65505726405295,
+    "B-5% E-20% L0.3% ADEME R2%": 23.341856905669637,
+    "B-5% E-20% L0.5% JRC R1%": 17.7370181579077,
+    "B-5% E-20% L0.5% JRC R2%": 24.42381779952438,
+    "B-5% E+20% L0.3% ADEME R1%": 16.73521311736102,
+    "B-5% E+20% L0.3% ADEME R2%": 23.422012758977708,
+    "B-5% E+20% L0.5% JRC R1%": 17.817174011215776,
+    "B-5% E+20% L0.5% JRC R2%": 24.50397365283245,
+    "B+5% E-20% L0.3% ADEME R1%": 15.609841781070518,
+    "B+5% E-20% L0.3% ADEME R2%": 21.65980336158086,
+    "B+5% E-20% L0.5% JRC R1%": 16.691802674925274,
+    "B+5% E-20% L0.5% JRC R2%": 22.7417642554356,
+    "B+5% E+20% L0.3% ADEME R1%": 15.682363743587349,
+    "B+5% E+20% L0.3% ADEME R2%": 21.73232532409769,
+    "B+5% E+20% L0.5% JRC R1%": 16.764324637442105,
+    "B+5% E+20% L0.5% JRC R2%": 22.814286217952432,
+}
+
+POSTE_KEYS = ("e_ec", "e_td", "e_l", "e_p", "e_td_down", "e_u", "e_sca", "e_ccr", "e_ccs")
+
+
+@pytest.fixture(scope="module")
+def sensitivity_run():
+    """
+    Run the 16-scenario analysis once for the whole module.
+
+    Returns:
+        Tuple (labels, decompositions) mapped one-to-one by index
+    """
+    labels, decompositions, _ = run_sensitivity_analysis()
+    return labels, decompositions
+
+
+def test_sixteen_distinct_scenarios_are_generated(sensitivity_run):
+    """The 4 parameters x 2 levels design yields 16 distinct scenarios."""
+    labels, decompositions = sensitivity_run
+    assert len(labels) == 16
+    assert len(set(labels)) == 16
+    assert len(decompositions) == 16
+
+
+def test_scenario_totals_are_unchanged(sensitivity_run):
+    """Each of the 16 scenario totals matches its golden reference value."""
+    labels, decompositions = sensitivity_run
+    assert set(labels) == set(GOLDEN_SCENARIO_TOTALS)
+    for label, decomposition in zip(labels, decompositions):
+        expected = GOLDEN_SCENARIO_TOTALS[label]
+        assert decomposition["total"] == pytest.approx(expected, rel=REL_TOL), (
+            f"{label}: expected {expected!r}, got {decomposition['total']!r}"
+        )
+
+
+def test_decomposition_sums_to_total(sensitivity_run):
+    """For every scenario the 9 postes add up to the reported total."""
+    labels, decompositions = sensitivity_run
+    for label, decomposition in zip(labels, decompositions):
+        poste_sum = sum(decomposition[key] for key in POSTE_KEYS)
+        assert poste_sum == pytest.approx(
+            decomposition["total"], abs=DECOMPOSITION_ABS_TOL
+        ), f"{label}: postes sum to {poste_sum!r}, total is {decomposition['total']!r}"
+
+
+def test_every_poste_is_reported(sensitivity_run):
+    """Every scenario reports all 9 RED postes plus the total."""
+    _, decompositions = sensitivity_run
+    for decomposition in decompositions:
+        assert set(decomposition) == set(POSTE_KEYS) | {"total"}
+
+
+def test_higher_biomethane_output_lowers_the_score():
+    """Injecting 5% more biomethane always lowers gCO2eq/MJ, all else equal."""
+    for suffix, total in GOLDEN_SCENARIO_TOTALS.items():
+        if not suffix.startswith("B-5%"):
+            continue
+        counterpart = suffix.replace("B-5%", "B+5%", 1)
+        assert GOLDEN_SCENARIO_TOTALS[counterpart] < total, (
+            f"{counterpart} should score below {suffix}"
+        )
+
+
+def test_higher_biogas_leaks_raise_the_score():
+    """The 0.5% JRC leak scenario always scores above the 0.3% ADEME one."""
+    for suffix, total in GOLDEN_SCENARIO_TOTALS.items():
+        if "L0.3% ADEME" not in suffix:
+            continue
+        counterpart = suffix.replace("L0.3% ADEME", "L0.5% JRC", 1)
+        assert GOLDEN_SCENARIO_TOTALS[counterpart] > total, (
+            f"{counterpart} should score above {suffix}"
+        )
+
+
+def test_higher_residual_methane_raises_the_score():
+    """Doubling the digestate residual methane potential always raises the score."""
+    for suffix, total in GOLDEN_SCENARIO_TOTALS.items():
+        if not suffix.endswith("R1%"):
+            continue
+        counterpart = suffix[: -len("R1%")] + "R2%"
+        assert GOLDEN_SCENARIO_TOTALS[counterpart] > total, (
+            f"{counterpart} should score above {suffix}"
+        )
 
 
 if __name__ == "__main__":

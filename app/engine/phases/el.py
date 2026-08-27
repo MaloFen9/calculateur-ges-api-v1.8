@@ -56,27 +56,46 @@ class ElCalculator:
         
         # Calculer les émissions pour chaque feedstock
         for idx, feedstock in enumerate(input_data.feedstock_data):
-            # Vérifier si ce feedstock a des attributs de culture avec des prairies retournées
+            # A directly supplied El intensity REPLACES the area-based model.
+            # It exists because an area is a STOCK, not a flow: charging
+            # `converted_grassland_area_ha * EF` to January and again to
+            # February multiplies the land use change over the year, and RED
+            # III amortises it over 20 years, which this engine does not
+            # implement. The amortisation is therefore done upstream, at
+            # cultivation couple level, and reaches the engine as an intensity
+            # per tonne. The schema forbids supplying both.
+            direct_el_intensity = getattr(
+                feedstock, "land_use_change_intensity_kgco2eq_per_tfm", None
+            )
             grassland_area_ha = None
-            if feedstock.crop_attributes and feedstock.crop_attributes.converted_grassland_area_ha:
-                grassland_area_ha = feedstock.crop_attributes.converted_grassland_area_ha
-            
-            # Si pas de prairie retournée pour ce feedstock, émissions = 0
-            if grassland_area_ha is None or grassland_area_ha == 0:
-                feedstock_details.append({
-                    "feedstock_index": idx,
-                    "category_code": feedstock.category_code,
-                    "el_kgco2eq": 0.0,
-                    "el_coefficient_gco2eq_per_mj": 0.0,
-                    "energy_produced_mj": 0.0,
-                })
-                continue
-            
-            # 1. Calculer les émissions El (kgCO₂eq)
-            # Formule : surface (ha) × facteur d'émission (kgCO₂eq/ha)
-            grassland_ef = c.calculation_coefficients.grassland_destruction_ef_kgco2eq_per_ha
-            el_kgco2eq = grassland_area_ha * grassland_ef
-            
+            if direct_el_intensity is not None:
+                el_source = "direct_intensity"
+                el_kgco2eq = direct_el_intensity * feedstock.quantity_tons
+            else:
+                el_source = "converted_area_model"
+
+                # Vérifier si ce feedstock a des attributs de culture avec des prairies retournées
+                if feedstock.crop_attributes and feedstock.crop_attributes.converted_grassland_area_ha:
+                    grassland_area_ha = feedstock.crop_attributes.converted_grassland_area_ha
+
+                # Si pas de prairie retournée pour ce feedstock, émissions = 0
+                if grassland_area_ha is None or grassland_area_ha == 0:
+                    feedstock_details.append({
+                        "feedstock_index": idx,
+                        "category_code": feedstock.category_code,
+                        "el_kgco2eq": 0.0,
+                        "el_coefficient_gco2eq_per_mj": 0.0,
+                        "energy_produced_mj": 0.0,
+                        "el_source": el_source,
+                    })
+                    continue
+
+                # 1. Calculer les émissions El (kgCO₂eq)
+                # Formule : surface (ha) × facteur d'émission (kgCO₂eq/ha)
+                grassland_ef = c.calculation_coefficients.grassland_destruction_ef_kgco2eq_per_ha
+                el_kgco2eq = grassland_area_ha * grassland_ef
+
+
             # 2. Calculer l'énergie théorique produite en MJ à partir de ce feedstock (pour Sn)
             energy_theoretical_mj = feedstock_theoretical_energies[idx]
             
@@ -107,6 +126,7 @@ class ElCalculator:
                 "el_coefficient_gco2eq_per_mj": el_coefficient_gco2eq_per_mj,
                 "energy_produced_mj": energy_theoretical_mj,  # Conserver l'énergie théorique pour référence
                 "grassland_area_ha": grassland_area_ha,
+                "el_source": el_source,
             })
         
         return {
