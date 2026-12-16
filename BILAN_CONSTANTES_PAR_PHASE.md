@@ -89,95 +89,31 @@ effluent_carbon_credit = quantity_organic_matter_tons * effluent_ef
 
 ---
 
-## Phase ECCR (CO2 Capture and Replacement)
+## Phases ECCR et ECCS (CO2 exporté)
 
 **Fichier** : `app/engine/phases/eccr_eccs.py`
 
-### Fonction principale : `EccrEccsCalculator.calculate_eccr()`
-
-**Poste de calcul** : Crédit carbone pour CO2 capturé et remplacé
+**Règle** : aucun crédit CO2 sur une valeur estimée. Seul le CO2 exporté, saisi d'après les pesées, est crédité. Rien de saisi = crédit 0.
 
 **Formule** :
 ```
-1. Calculer CO2 capturé (tonnes)
-2. Appliquer taux de remplacement (%)
-3. Coefficient = -(CO2_remplacé × 1000) / énergie_totale_MJ
+e_ccr = -(CO2 exporté × % remplacement de CO2 fossile) / énergie injectée
+e_ccs = -(CO2 exporté × % séquestration géologique)    / énergie injectée
 ```
+Les deux parts sont indépendantes, leur somme ne dépasse pas 100 %. Le reste (autre usage) ne donne aucun crédit.
 
 **Sources de données** :
 
-| Donnée | Source | Localisation | Valeur |
+| Donnée | Source | Localisation | Sans saisie |
 |--------|--------|--------------|--------|
-| **Capture CO2 activée** | FORMULAIRE | `site_data.co2_capture_enabled` | - |
-| **Méthode volume** | FORMULAIRE | `site_data.co2_capture_data.volume_method` | - |
-| **Volume capturé mesuré** | FORMULAIRE | `site_data.co2_capture_data.volume_captured_tonnes_per_year` | - |
-| **Taux de capture** | FORMULAIRE | `site_data.co2_capture_data.capture_rate_percent` | - |
-| **Taux de remplacement** | FORMULAIRE | `site_data.co2_capture_data.replacement_rate_percent` | - |
+| **Bloc CO2** | FORMULAIRE | `site_data.co2_capture_enabled` | non |
+| **CO2 exporté (t)** | FORMULAIRE | `site_data.co2_capture_data.exported_tonnes` | 0 |
+| **Part en remplacement** | FORMULAIRE | `site_data.co2_capture_data.replacement_rate_percent` | 100 % |
+| **Part en séquestration** | FORMULAIRE | `site_data.co2_capture_data.storage_rate_percent` | 0 % |
+| **CH4 des offgas récupéré** | FORMULAIRE | `site_data.co2_capture_data.offgas_ch4_recovery_percent` | 0 % |
 | **Biométhane injecté** | FORMULAIRE | `site_data.biomethane_injected_volume_m3` | - |
-| **% CH4 moyen biogaz** | CALCULÉ | `EpCalculator._calculate_average_ch4_content()` | - |
-| **Densité CO2** | CONSTANTES | `DEFAULT_CONSTANTS.physical.co2_volumic_mass_kg_per_m3` | `1.977 kg/m³` |
-| **LHV biométhane** | FORMULAIRE | `site_data.biomethane_lower_heating_value_mj_per_m3` | - |
 
-**Code** :
-```python
-# Calcul CO2 capturé
-if co2_capture_data.volume_method == "measured":
-    co2_captured_tons = co2_capture_data.volume_captured_tonnes_per_year  # FORMULAIRE
-elif co2_capture_data.volume_method == "calculated":
-    biomethane_injected_m3 = input_data.site_data.biomethane_injected_volume_m3  # FORMULAIRE
-    avg_ch4_content_percent = self.ep_calculator._calculate_average_ch4_content(input_data)  # CALCULÉ
-    biogas_total_m3 = biomethane_injected_m3 / (avg_ch4_content_percent / 100.0)
-    co2_content_percent = 1.0 - (avg_ch4_content_percent / 100.0)
-    co2_available_m3 = biogas_total_m3 * co2_content_percent
-    co2_density_kg_per_m3 = DEFAULT_CONSTANTS.physical.co2_volumic_mass_kg_per_m3  # CONSTANTES
-    co2_available_tons = (co2_available_m3 * co2_density_kg_per_m3) / 1000.0
-    capture_rate = (co2_capture_data.capture_rate_percent or 0.0) / 100.0  # FORMULAIRE
-    co2_captured_tons = co2_available_tons * capture_rate
-
-# Appliquer taux de remplacement
-replacement_rate = (co2_capture_data.replacement_rate_percent or 0.0) / 100.0  # FORMULAIRE
-co2_replaced_tons = co2_captured_tons * replacement_rate
-
-# Coefficient
-coefficient_gco2eq_per_mj = -(co2_replaced_kg * 1000.0) / total_energy_mj
-```
-
-**Statut** : ✅ Toutes les constantes sont dans `DEFAULT_CONSTANTS`
-
----
-
-## Phase ECCS (CO2 Capture and Storage)
-
-**Fichier** : `app/engine/phases/eccr_eccs.py`
-
-### Fonction principale : `EccrEccsCalculator.calculate_eccs()`
-
-**Poste de calcul** : Crédit carbone pour CO2 capturé et stocké
-
-**Formule** :
-```
-1. Calculer CO2 capturé (tonnes) - même méthode que ECCR
-2. Appliquer taux de stockage (%)
-3. Coefficient = -(CO2_stocké × 1000) / énergie_totale_MJ
-```
-
-**Sources de données** :
-
-| Donnée | Source | Localisation | Valeur |
-|--------|--------|--------------|--------|
-| **CO2 capturé** | CALCULÉ | `_calculate_co2_captured_tons()` | - |
-| **Taux de stockage** | FORMULAIRE | `site_data.co2_capture_data.storage_rate_percent` | - |
-| **Densité CO2** | CONSTANTES | `DEFAULT_CONSTANTS.physical.co2_volumic_mass_kg_per_m3` | `1.977 kg/m³` |
-
-**Code** :
-```python
-co2_captured_tons = self._calculate_co2_captured_tons(input_data)  # CALCULÉ
-storage_rate = (co2_capture_data.storage_rate_percent or 0.0) / 100.0  # FORMULAIRE
-co2_stored_tons = co2_captured_tons * storage_rate
-coefficient_gco2eq_per_mj = -(co2_stored_kg * 1000.0) / total_energy_mj
-```
-
-**Statut** : ✅ Toutes les constantes sont dans `DEFAULT_CONSTANTS`
+Le CH4 des offgas récupéré agit sur la phase EP : `slip émis = slip × (1 - % récupéré)`. L'oxydation des offgas met toujours le slip à 0.
 
 ---
 
@@ -384,6 +320,8 @@ else:
    - `digestate_solid_fraction`: `0.15`
    - `rmp_temperature_factor_below_20c`: `0.25`
    - `rmp_temperature_factor_above_20c`: `0.75`
+   - `digestate_solid_rmp_emission_fraction`: `0.04` (MCF du stockage solide, GIEC 2019, tab. 10.17)
+   - `digestate_liquid_rmp_20c_60d_emission_fraction`: `1.0` (PMR liquide mesuré à 20 °C, 60 jours)
    - `digestate_ch4_emission_rate_hrt_above_100`: `0.014`
    - `digestate_ch4_emission_rate_crops`: `0.022`
    - `digestate_ch4_emission_rate_manure`: `0.10`

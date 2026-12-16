@@ -249,6 +249,11 @@ def create_golden_test_input() -> CalculationInputSchema:
 # hand-computed reference. Any change to them is a change of the GES result for
 # an unchanged input: it must be intentional, justified and reviewed. Never
 # "repair" a failing assertion by editing the expected value.
+#
+# NEO-DEM-102: the scenario records a separation beside the default CH4 method,
+# which the engine now ignores. Only the N2O of the digestate storage moved
+# (8.528 -> 6.726 gCO2eq/MJ), to the very figures the previous engine gave for
+# the same input with `digestate_separated=False`.
 # ===========================================================================
 
 # Relative tolerance: the engine is pure float arithmetic with no I/O, so the
@@ -258,14 +263,14 @@ REL_TOL = 1e-9
 GOLDEN_RED_COEFFICIENTS = {
     "eec_gco2eq_per_mj": 18.270475488899706,
     "etd_gco2eq_per_mj": 0.6199016196021726,
-    "ep_gco2eq_per_mj": 34.396659746599134,
+    "ep_gco2eq_per_mj": 32.59459308694701,
     "el_gco2eq_per_mj": 0.0,
     "esca_gco2eq_per_mj": -23.814644448093407,
     "etd_downstream_gco2eq_per_mj": 0.0,
     "eu_gco2eq_per_mj": 0.0,
     "eccr_gco2eq_per_mj": 0.0,
     "eccs_gco2eq_per_mj": 0.0,
-    "total_gco2eq_per_mj": 29.472392407007604,
+    "total_gco2eq_per_mj": 27.670325747355477,
 }
 
 GOLDEN_PROCESS_DETAIL = {
@@ -274,9 +279,9 @@ GOLDEN_PROCESS_DETAIL = {
     "biogas_processing": 1.6229413407821234,
     "biogas_selfconsumption": 0.3171335736832398,
     "digestate_storage_methane": 19.680458900734944,
-    "digestate_storage_n2o": 8.52840242783685,
+    "digestate_storage_n2o": 6.726335768184722,
     "biogas_upgrading": 4.0573533519553076,
-    "total": 34.396659746599134,
+    "total": 32.59459308694701,
 }
 
 # One entry per feedstock, in input order: maize (crop), cattle manure, waste.
@@ -304,9 +309,9 @@ GOLDEN_FEEDSTOCK_COEFFICIENTS = [
     },
 ]
 
-GOLDEN_RESULT_GCO2EQ_PER_MJ = 29.4723924070076
-GOLDEN_TOTAL_EMISSIONS_KGCO2EQ = 572820.1137919665
-GOLDEN_GHG_REDUCTION_HEATING_PERCENT = 63.1595094912405
+GOLDEN_RESULT_GCO2EQ_PER_MJ = 27.670325747355474
+GOLDEN_TOTAL_EMISSIONS_KGCO2EQ = 537795.4705669665
+GOLDEN_GHG_REDUCTION_HEATING_PERCENT = 65.41209281580565
 GOLDEN_TOTAL_BIOMETHANE_CAPACITY_M3 = 542900.0
 GOLDEN_TOTAL_ENERGY_CAPACITY_MJ = 19435820.0
 

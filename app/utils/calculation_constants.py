@@ -331,6 +331,16 @@ class CalculationCoefficientsConstants:
     # Source : JRC 2024 - "Methane emissions in the biogas and biomethane supply chain"
     rmp_temperature_factor_below_20c: float = 0.25  # Température < 20°C
     rmp_temperature_factor_above_20c: float = 0.75  # Température >= 20°C
+
+    # Part du PMR émise par le digestat SOLIDE stocké : le MCF du stockage solide
+    # en zone tempérée, sans paramètre de température (NEO-DEM-100). Les facteurs
+    # de température ci-dessus ne portent que sur le stockage liquide.
+    # Source : GIEC 2019, vol. 4 (AFOLU), chap. 10, tableau 10.17, zone tempérée
+    digestate_solid_rmp_emission_fraction: float = 0.04
+
+    # Part du PMR émise par le digestat LIQUIDE quand le PMR est mesuré à 20 °C
+    # sur 60 jours (NEO-DEM-102) : tout le potentiel exprimé, sans température.
+    digestate_liquid_rmp_20c_60d_emission_fraction: float = 1.0
     
     # Taux d'émissions CH4 résiduelles digestat (méthode "default")
     # Source : JRC 2017 - "Solid and gaseous bioenergy pathways: input values and GHG emissions"

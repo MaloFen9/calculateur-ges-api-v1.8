@@ -247,7 +247,9 @@ class DigestateStorageData(BaseModel):
         description="Production de digestat brut sur la période de référence (t) - requise si digestate_quantity_method='provided'"
     )
     digestate_separated: bool = Field(
-        ..., description="Digestat séparé en phases liquide/solide (True/False)"
+        ...,
+        description="Digestat séparé en phases liquide/solide (True/False). Ignoré si "
+                    "ch4_emission_method='default' : tout le digestat est en stockage liquide"
     )
     
     liquid_storage_type_code: str = Field(
@@ -256,7 +258,14 @@ class DigestateStorageData(BaseModel):
     )
     liquid_storage_below_20c: Optional[bool] = Field(
         None,
-        description="Stockage liquide à température < 20°C sur toute la période"
+        description="Stockage liquide à température < 20°C sur toute la période "
+                    "(sans effet si liquid_rmp_method='20c_60d')"
+    )
+    liquid_rmp_method: Literal["mesophilic", "20c_60d"] = Field(
+        "mesophilic",
+        description="Mesure du PMR liquide : 'mesophilic' (PMR mésophile, corrigé par la "
+                    "température de stockage) ou '20c_60d' (PMR à 20 °C sur 60 jours, émis "
+                    "en totalité)"
     )
     liquid_remaining_methane_potential_nm3_per_ton: Optional[float] = Field(
         None,
@@ -270,7 +279,7 @@ class DigestateStorageData(BaseModel):
     )
     solid_storage_below_20c: Optional[bool] = Field(
         None,
-        description="Stockage solide à température < 20°C sur toute la période"
+        description="Sans effet sur le calcul depuis NEO-DEM-100, conservé pour compatibilité"
     )
     solid_remaining_methane_potential_nm3_per_ton: Optional[float] = Field(
         None,
@@ -291,7 +300,7 @@ class BiogasUpgradingData(BaseModel):
     )
     ch4_slip_method: Optional[str] = Field(
         None,
-        description="Méthode de calcul du CH4 slip : 'measured' ou 'default' - requis si off_gas_abatement=False et co2_capture_enabled=False"
+        description="Méthode de calcul du CH4 slip : 'measured' ou 'default' - requis si off_gas_abatement=False"
     )
     ch4_slip_measured_percent: Optional[float] = Field(
         None,
@@ -302,34 +311,43 @@ class BiogasUpgradingData(BaseModel):
 
 
 class CO2CaptureData(BaseModel):
-    """Données de capture de CO2"""
-    volume_method: str = Field(
-        ...,
-        description="Méthode pour le volume de CO2 : 'measured' ou 'calculated'"
-    )
-    volume_captured_tonnes_per_year: Optional[float] = Field(
+    """
+    Données du bloc CO2 (NEO-DEM-107)
+
+    Seul le CO2 exporté et saisi d'après les pesées donne un crédit. Les deux
+    parts sont indépendantes ; le reste du CO2 exporté va vers un autre usage et
+    ne donne aucun crédit.
+    """
+    exported_tonnes: Optional[float] = Field(
         None,
         ge=0,
-        description="Volume annuel de CO2 capturé (tCO₂/an) - requis si volume_method='measured'"
-    )
-    capture_rate_percent: Optional[float] = Field(
-        None,
-        ge=0,
-        le=100,
-        description="Taux de capture de CO2 (%) - requis si volume_method='calculated'"
+        description="CO2 exporté sur la période de référence, d'après les pesées (tCO₂) - vide = aucun crédit"
     )
     replacement_rate_percent: float = Field(
-        ...,
+        100.0,
         ge=0,
         le=100,
-        description="Part du CO2 capturé qui remplace du CO2 fossile (%)"
+        description="Part du CO2 exporté qui remplace du CO2 fossile (%)"
     )
     storage_rate_percent: float = Field(
-        ...,
+        0.0,
         ge=0,
         le=100,
-        description="Part du CO2 capturé qui est stockée durablement (%)"
+        description="Part du CO2 exporté en séquestration géologique (%)"
     )
+    offgas_ch4_recovery_percent: float = Field(
+        0.0,
+        ge=0,
+        le=100,
+        description="Part du CH4 des offgas récupérée par le bloc CO2 (%) - le reste est émis (slip)"
+    )
+
+    @model_validator(mode="after")
+    def validate_destination_shares(self):
+        # Tolérance : 33,3 + 66,7 ne doit pas être refusé pour un arrondi binaire
+        if self.replacement_rate_percent + self.storage_rate_percent > 100.0 + 1e-9:
+            raise ValueError("replacement_rate_percent + storage_rate_percent ne peut pas dépasser 100 %")
+        return self
 
 
 class SiteData(BaseModel):
@@ -405,11 +423,12 @@ class SiteData(BaseModel):
         if not self.co2_capture_enabled and self.co2_capture_data is not None:
             raise ValueError("co2_capture_data ne doit pas être fourni si co2_capture_enabled=False")
         # Valider aussi que ch4_slip est correctement configuré
-        if not self.biogas_upgrading.off_gas_abatement and not self.co2_capture_enabled:
+        # Le bloc CO2 ne dispense plus du slip : il n'en récupère qu'une part
+        if not self.biogas_upgrading.off_gas_abatement:
             if self.biogas_upgrading.ch4_slip_method is None:
-                raise ValueError("ch4_slip_method est requis si off_gas_abatement=False et co2_capture_enabled=False")
+                raise ValueError("ch4_slip_method est requis si off_gas_abatement=False")
             if self.biogas_upgrading.ch4_slip_method == "measured" and self.biogas_upgrading.ch4_slip_measured_percent is None:
-                raise ValueError("ch4_slip_measured_percent est requis si ch4_slip_method='measured' et off_gas_abatement=False et co2_capture_enabled=False")
+                raise ValueError("ch4_slip_measured_percent est requis si ch4_slip_method='measured' et off_gas_abatement=False")
         return self
 
 

@@ -270,8 +270,7 @@ class EpCalculator:
         upgrading_data = input_data.site_data.biogas_upgrading
 
         if upgrading_data.off_gas_abatement:
-            ch4_slip_percent = 0.0
-        elif input_data.site_data.co2_capture_enabled:
+            # Oxidised offgas carry no methane, whatever the CO2 unit does
             ch4_slip_percent = 0.0
         else:
             if upgrading_data.ch4_slip_method == "measured":
@@ -280,6 +279,7 @@ class EpCalculator:
                 ch4_slip_percent = c.default_values.get_ch4_slip_percent(upgrading_data.upgrading_technology_code)
             else:
                 ch4_slip_percent = 0.0
+            ch4_slip_percent *= 1.0 - self._offgas_ch4_recovery_fraction(input_data)
 
         if ch4_slip_percent <= 0:
             return 0.0
@@ -294,6 +294,44 @@ class EpCalculator:
         emission_kgco2eq = c.convert_ch4_kg_to_co2eq(ch4_lost_kg, gwp_method=gwp_method)
 
         return emission_kgco2eq
+
+    @staticmethod
+    def _offgas_ch4_recovery_fraction(input_data) -> float:
+        """
+        Share of the offgas CH4 the CO2 unit recovers, between 0 and 1.
+
+        NEO-DEM-107: owning a CO2 unit proves nothing about a month it was
+        stopped, so only the declared share is deducted from the slip.
+        """
+        site_data = input_data.site_data
+        if not site_data.co2_capture_enabled or site_data.co2_capture_data is None:
+            return 0.0
+        return site_data.co2_capture_data.offgas_ch4_recovery_percent / 100.0
+
+    @staticmethod
+    def _is_phase_separated(storage_data) -> bool:
+        """
+        Tell whether the solid phase is computed apart from the liquid one.
+
+        NEO-DEM-102: the default CH4 method has no figure for a solid phase, so
+        a separation recorded beside it is ignored, N2O included.
+        """
+        return bool(storage_data.digestate_separated) and storage_data.ch4_emission_method == "measured"
+
+    @staticmethod
+    def _liquid_rmp_emission_fraction(storage_data, c) -> float:
+        """
+        Share of the liquid RMP the storage emits, by RMP measurement method.
+
+        A RMP measured at 20 °C over 60 days already describes the storage: its
+        own coefficient applies and the temperature is not read (NEO-DEM-102).
+        """
+        coefficients = c.calculation_coefficients
+        if storage_data.liquid_rmp_method == "20c_60d":
+            return coefficients.digestate_liquid_rmp_20c_60d_emission_fraction
+        if storage_data.liquid_storage_below_20c is True:
+            return coefficients.rmp_temperature_factor_below_20c
+        return coefficients.rmp_temperature_factor_above_20c
 
     def _calculate_digestate_storage_methane(self, input_data, c) -> float:
         """Calculate CH4 emissions from digestate storage in kgCO2eq."""
@@ -352,13 +390,7 @@ class EpCalculator:
             liquid_digestate_tons = total_digestate_tons * c.calculation_coefficients.digestate_liquid_fraction
             solid_digestate_tons = total_digestate_tons * c.calculation_coefficients.digestate_solid_fraction
 
-            if storage_data.liquid_storage_below_20c is True:
-                temperature_factor_liquid = c.calculation_coefficients.rmp_temperature_factor_below_20c
-            else:
-                temperature_factor_liquid = c.calculation_coefficients.rmp_temperature_factor_above_20c
-
-            rmp_liquid_corrected = rmp_liquid * temperature_factor_liquid
-            ch4_liquid_m3 = liquid_digestate_tons * rmp_liquid_corrected
+            ch4_liquid_m3 = liquid_digestate_tons * rmp_liquid * self._liquid_rmp_emission_fraction(storage_data, c)
             if storage_data.liquid_storage_type_code == "closed_gas_tight":
                 ch4_liquid_m3 = 0.0
 
@@ -367,25 +399,17 @@ class EpCalculator:
 
             rmp_solid = storage_data.solid_remaining_methane_potential_nm3_per_ton
 
-            if storage_data.solid_storage_below_20c is True:
-                temperature_factor_solid = c.calculation_coefficients.rmp_temperature_factor_below_20c
-            else:
-                temperature_factor_solid = c.calculation_coefficients.rmp_temperature_factor_above_20c
-
-            rmp_solid_corrected = rmp_solid * temperature_factor_solid
-            ch4_solid_m3 = solid_digestate_tons * rmp_solid_corrected
+            # The temperature factors are the liquid storage's: a solid pile
+            # emits its MCF, whatever its temperature (NEO-DEM-100).
+            ch4_solid_m3 = (
+                solid_digestate_tons * rmp_solid * c.calculation_coefficients.digestate_solid_rmp_emission_fraction
+            )
             if storage_data.solid_storage_type_code == "closed_gas_tight":
                 ch4_solid_m3 = 0.0
 
             total_ch4_m3 = ch4_liquid_m3 + ch4_solid_m3
         else:
-            if storage_data.liquid_storage_below_20c is True:
-                temperature_factor = c.calculation_coefficients.rmp_temperature_factor_below_20c
-            else:
-                temperature_factor = c.calculation_coefficients.rmp_temperature_factor_above_20c
-
-            rmp_liquid_corrected = rmp_liquid * temperature_factor
-            total_ch4_m3 = total_digestate_tons * rmp_liquid_corrected
+            total_ch4_m3 = total_digestate_tons * rmp_liquid * self._liquid_rmp_emission_fraction(storage_data, c)
 
         if total_ch4_m3 <= 0:
             return 0.0
@@ -476,7 +500,8 @@ class EpCalculator:
         total_tan_kg = nitrogen_after_digester_kg * c.digestate_n2o_factors.tan_fraction
 
         # Step 4: Liquid/solid phase separation
-        if storage_data.digestate_separated:
+        is_separated = self._is_phase_separated(storage_data)
+        if is_separated:
             nitrogen_liquid_kg = nitrogen_after_digester_kg * c.digestate_n2o_factors.nitrogen_liquid_fraction
             nitrogen_solid_kg = nitrogen_after_digester_kg * c.digestate_n2o_factors.nitrogen_solid_fraction
             tan_liquid_kg = total_tan_kg * c.digestate_n2o_factors.tan_liquid_fraction
@@ -508,7 +533,7 @@ class EpCalculator:
         n2o_indirect_nh3_solid_kg = 0.0
         n2o_indirect_leaching_solid_kg = 0.0
 
-        if storage_data.digestate_separated and storage_data.solid_storage_type_code:
+        if is_separated and storage_data.solid_storage_type_code:
             solid_storage_type = storage_data.solid_storage_type_code
 
             ef_direct_solid = c.digestate_n2o_factors.get_n2o_direct_ef(solid_storage_type)

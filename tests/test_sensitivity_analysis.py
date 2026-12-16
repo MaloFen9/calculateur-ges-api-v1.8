@@ -333,23 +333,25 @@ REL_TOL = 1e-9
 # total, so the residual is compared with the tolerance the analysis itself uses.
 DECOMPOSITION_ABS_TOL = 0.01
 
+# NEO-DEM-100: the scenarios measure a separated digestate, so each total lost the
+# gap between the liquid factor wrongly applied to the solid RMP and its 4 % MCF.
 GOLDEN_SCENARIO_TOTALS = {
-    "B-5% E-20% L0.3% ADEME R1%": 16.65505726405295,
-    "B-5% E-20% L0.3% ADEME R2%": 23.341856905669637,
-    "B-5% E-20% L0.5% JRC R1%": 17.7370181579077,
-    "B-5% E-20% L0.5% JRC R2%": 24.42381779952438,
-    "B-5% E+20% L0.3% ADEME R1%": 16.73521311736102,
-    "B-5% E+20% L0.3% ADEME R2%": 23.422012758977708,
-    "B-5% E+20% L0.5% JRC R1%": 17.817174011215776,
-    "B-5% E+20% L0.5% JRC R2%": 24.50397365283245,
-    "B+5% E-20% L0.3% ADEME R1%": 15.609841781070518,
-    "B+5% E-20% L0.3% ADEME R2%": 21.65980336158086,
-    "B+5% E-20% L0.5% JRC R1%": 16.691802674925274,
-    "B+5% E-20% L0.5% JRC R2%": 22.7417642554356,
-    "B+5% E+20% L0.3% ADEME R1%": 15.682363743587349,
-    "B+5% E+20% L0.3% ADEME R2%": 21.73232532409769,
-    "B+5% E+20% L0.5% JRC R1%": 16.764324637442105,
-    "B+5% E+20% L0.5% JRC R2%": 22.814286217952432,
+    "B-5% E-20% L0.3% ADEME R1%": 15.705531714943383,
+    "B-5% E-20% L0.3% ADEME R2%": 21.44280580745049,
+    "B-5% E-20% L0.5% JRC R1%": 16.787492608798125,
+    "B-5% E-20% L0.5% JRC R2%": 22.524766701305246,
+    "B-5% E+20% L0.3% ADEME R1%": 15.785687568251454,
+    "B-5% E+20% L0.3% ADEME R2%": 21.52296166075857,
+    "B-5% E+20% L0.5% JRC R1%": 16.867648462106203,
+    "B-5% E+20% L0.5% JRC R2%": 22.604922554613317,
+    "B+5% E-20% L0.3% ADEME R1%": 14.750747236638052,
+    "B+5% E-20% L0.3% ADEME R2%": 19.941614272715913,
+    "B+5% E-20% L0.5% JRC R1%": 15.832708130492808,
+    "B+5% E-20% L0.5% JRC R2%": 21.02357516657067,
+    "B+5% E+20% L0.3% ADEME R1%": 14.823269199154883,
+    "B+5% E+20% L0.3% ADEME R2%": 20.014136235232744,
+    "B+5% E+20% L0.5% JRC R1%": 15.905230093009632,
+    "B+5% E+20% L0.5% JRC R2%": 21.0960971290875,
 }
 
 POSTE_KEYS = ("e_ec", "e_td", "e_l", "e_p", "e_td_down", "e_u", "e_sca", "e_ccr", "e_ccs")

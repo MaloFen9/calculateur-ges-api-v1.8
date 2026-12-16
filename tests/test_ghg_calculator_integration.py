@@ -100,9 +100,7 @@ class TestGHGCalculatorIntegration:
         site_data = minimal_site_data.model_copy(update={
             "co2_capture_enabled": True,
             "co2_capture_data": CO2CaptureData(
-                volume_method="measured",
-                volume_captured_tonnes_per_year=500.0,
-                capture_rate_percent=None,
+                exported_tonnes=500.0,
                 replacement_rate_percent=50.0,
                 storage_rate_percent=50.0
             ),
